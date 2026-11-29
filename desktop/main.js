@@ -1,22 +1,24 @@
 const { app, BrowserWindow, Menu, ipcMain, dialog, shell, session } = require('electron');
 const path = require('path');
+const os = require('os');
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
 
 const DEFAULT_CLOUD_URL = 'https://ims-stock-inventory.onrender.com';
-const ALLOWED_STATE_KEYS = [
-    'assets',
-    'logs',
-    'maintenance',
-    'vendors',
-    'categories',
-    'departments',
-    'dispatches',
-    'customLogo',
-    'theme'
-];
+const DEFAULT_COMPANY_SETTINGS = {
+    companyName: 'Integrated Marketing Services Ltd.',
+    shortName: 'IMS',
+    subtitle: 'IT Asset & Storage Inventory',
+    currencySymbol: '৳',
+    currencyLocale: 'en-IN',
+    address: 'Dhaka, Bangladesh',
+    phone: '',
+    email: ''
+};
+
+const VALID_COLLECTIONS = ['assets', 'vendors', 'maintenance', 'dispatches', 'bulkStock', 'transactions'];
 
 const MIME_TYPES = {
     '.html': 'text/html; charset=utf-8',
@@ -35,6 +37,7 @@ const MIME_TYPES = {
 let mainWindow = null;
 let settingsWindow = null;
 let localServer = null;
+let localServerBindMode = null; // 'local' or 'lan'
 let localServerPort = null;
 let activeTargetUrl = '';
 const localTokenSecret = crypto.randomBytes(32).toString('hex');
@@ -62,7 +65,7 @@ function getLocalDbPath() {
 }
 
 function readConfig() {
-    const defaults = { mode: 'cloud', cloudUrl: DEFAULT_CLOUD_URL, customUrl: '' };
+    const defaults = { mode: 'cloud', cloudUrl: DEFAULT_CLOUD_URL, customUrl: '', lanPort: 3000 };
     try {
         const raw = fs.readFileSync(getConfigPath(), 'utf8');
         return { ...defaults, ...JSON.parse(raw) };
@@ -78,33 +81,55 @@ function writeConfig(cfg) {
     return merged;
 }
 
-// ================= BUILT-IN LOCAL OFFLINE SERVER =================
-function readLocalDb() {
-    try {
-        const raw = fs.readFileSync(getLocalDbPath(), 'utf8');
-        return JSON.parse(raw);
-    } catch (_e) {
-        return {};
+function getLanUrls(port) {
+    const urls = [];
+    const interfaces = os.networkInterfaces();
+    for (const devName in interfaces) {
+        const iface = interfaces[devName] || [];
+        for (const alias of iface) {
+            if (alias.family === 'IPv4' && alias.address !== '127.0.0.1' && !alias.internal) {
+                urls.push(`http://${alias.address}:${port}`);
+            }
+        }
     }
+    return urls;
 }
 
-function writeLocalDb(dbObj) {
-    fs.mkdirSync(path.dirname(getLocalDbPath()), { recursive: true });
-    fs.writeFileSync(getLocalDbPath(), JSON.stringify(dbObj, null, 2), 'utf8');
+// ================= SECURITY HELPERS (SCRYPT + HMAC) =================
+function hashPassword(plain) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(String(plain), salt, 64).toString('hex');
+    return `scrypt$${salt}$${derived}`;
 }
 
-function getLocalPasswords(db) {
-    const stored = db.passwords || {};
-    return {
-        admin: stored.admin || 'queenbee',
-        staff: stored.staff || 'ims'
-    };
+function verifyPassword(plain, storedHash) {
+    if (!storedHash || typeof storedHash !== 'string') return false;
+    if (storedHash.startsWith('scrypt$')) {
+        const parts = storedHash.split('$');
+        if (parts.length !== 3) return false;
+        const derived = crypto.scryptSync(String(plain), parts[1], 64);
+        const target = Buffer.from(parts[2], 'hex');
+        if (derived.length !== target.length) return false;
+        return crypto.timingSafeEqual(derived, target);
+    }
+    return String(plain) === storedHash;
 }
 
-function signLocalToken(role) {
+function normalizeRole(role) {
+    const r = String(role || '').toLowerCase();
+    if (r === 'admin') return 'admin';
+    if (r === 'storekeeper') return 'storekeeper';
+    return 'viewer';
+}
+
+function signLocalToken(user) {
+    const role = normalizeRole(user.role);
     const payload = Buffer.from(JSON.stringify({
+        userId: user.id,
+        username: user.username,
+        fullName: user.fullName || user.username,
         role,
-        exp: Date.now() + 7 * 24 * 60 * 60 * 1000
+        exp: Date.now() + 30 * 24 * 60 * 60 * 1000
     })).toString('base64url');
     const sig = crypto.createHmac('sha256', localTokenSecret).update(payload).digest('base64url');
     return `${payload}.${sig}`;
@@ -119,6 +144,7 @@ function verifyLocalToken(token) {
     try {
         const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
         if (!data.exp || Date.now() > data.exp) return null;
+        data.role = normalizeRole(data.role);
         return data;
     } catch (_e) {
         return null;
@@ -131,21 +157,72 @@ function getBearerUser(req) {
     return verifyLocalToken(auth.slice(7).trim());
 }
 
+// ================= BUILT-IN STAGE 3 LOCAL / LAN OFFICE SERVER =================
+function createDefaultUsers() {
+    const now = new Date().toISOString();
+    return [
+        { id: 'USR-ADMIN-1', username: 'admin', fullName: 'System Administrator', role: 'admin', passwordHash: hashPassword('queenbee'), active: true, createdAt: now },
+        { id: 'USR-STORE-1', username: 'storekeeper', fullName: 'Storage House Operator', role: 'storekeeper', passwordHash: hashPassword('store'), active: true, createdAt: now },
+        { id: 'USR-STAFF-1', username: 'staff', fullName: 'Office Staff Viewer', role: 'viewer', passwordHash: hashPassword('ims'), active: true, createdAt: now }
+    ];
+}
+
+function readLocalDb() {
+    let db = null;
+    try {
+        db = JSON.parse(fs.readFileSync(getLocalDbPath(), 'utf8'));
+    } catch (_e) {
+        db = {};
+    }
+    if (!Array.isArray(db.assets)) db.assets = [];
+    if (!Array.isArray(db.vendors)) db.vendors = [];
+    if (!Array.isArray(db.employees)) db.employees = [];
+    if (!Array.isArray(db.maintenance)) db.maintenance = [];
+    if (!Array.isArray(db.transactions)) db.transactions = [];
+    if (!Array.isArray(db.dispatches)) db.dispatches = [];
+    if (!Array.isArray(db.bulkStock)) db.bulkStock = [];
+    if (!Array.isArray(db.categories) || db.categories.length === 0) {
+        db.categories = ['Laptop', 'Computer', 'Printer', 'UPS', 'Accessory', 'Monitor', 'Scanner'];
+    }
+    if (!Array.isArray(db.departments) || db.departments.length === 0) {
+        db.departments = ['IT Consultant', 'Studio', 'Human Resources', 'Finance & Accounts', 'IT', 'Operations', 'Business Development', 'Outsourcing', 'CLAN'];
+    }
+    if (!db.companySettings) db.companySettings = { ...DEFAULT_COMPANY_SETTINGS };
+    if (!Array.isArray(db.users) || db.users.length === 0) {
+        db.users = createDefaultUsers();
+        writeLocalDb(db);
+    }
+    return db;
+}
+
+function writeLocalDb(dbObj) {
+    const dbPath = getLocalDbPath();
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    const tmp = dbPath + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(dbObj, null, 2), 'utf8');
+    fs.renameSync(tmp, dbPath);
+}
+
+function listSafeUsers(db) {
+    return (db.users || []).map(u => ({
+        id: u.id,
+        username: u.username,
+        fullName: u.fullName,
+        role: normalizeRole(u.role),
+        active: u.active !== false,
+        createdAt: u.createdAt
+    }));
+}
+
 function readJsonBody(req) {
     return new Promise((resolve, reject) => {
         let body = '';
         req.on('data', chunk => {
             body += chunk;
-            if (body.length > 50 * 1024 * 1024) {
-                reject(new Error('Payload too large'));
-            }
+            if (body.length > 50 * 1024 * 1024) reject(new Error('Payload too large'));
         });
         req.on('end', () => {
-            try {
-                resolve(body ? JSON.parse(body) : {});
-            } catch (_e) {
-                resolve({});
-            }
+            try { resolve(body ? JSON.parse(body) : {}); } catch (_e) { resolve({}); }
         });
         req.on('error', reject);
     });
@@ -160,12 +237,34 @@ function sendJson(res, statusCode, obj) {
     res.end(data);
 }
 
-function ensureLocalServer() {
-    if (localServer && localServerPort) {
-        return Promise.resolve(`http://127.0.0.1:${localServerPort}`);
+function stopLocalServer() {
+    return new Promise((resolve) => {
+        if (!localServer) return resolve();
+        try {
+            localServer.close(() => {
+                localServer = null;
+                localServerPort = null;
+                localServerBindMode = null;
+                resolve();
+            });
+        } catch (_e) {
+            localServer = null;
+            localServerPort = null;
+            localServerBindMode = null;
+            resolve();
+        }
+    });
+}
+
+async function ensureLocalServer(bindMode = 'local', preferredPort = 3000) {
+    if (localServer && localServerPort && localServerBindMode === bindMode && (bindMode === 'local' || localServerPort === preferredPort)) {
+        return `http://127.0.0.1:${localServerPort}`;
     }
+    await stopLocalServer();
 
     const webRoot = path.join(__dirname, 'web-bundle');
+    const host = bindMode === 'lan' ? '0.0.0.0' : '127.0.0.1';
+    const listenPort = bindMode === 'lan' ? (Number(preferredPort) || 3000) : 0;
 
     return new Promise((resolve, reject) => {
         localServer = http.createServer(async (req, res) => {
@@ -178,83 +277,295 @@ function ensureLocalServer() {
                     return res.end('OK');
                 }
 
+                if (pathname === '/api/branding' && req.method === 'GET') {
+                    const db = readLocalDb();
+                    return sendJson(res, 200, { success: true, mode: 'local-server', companySettings: { ...DEFAULT_COMPANY_SETTINGS, ...db.companySettings } });
+                }
+
+                if (pathname === '/api/db/status' && req.method === 'GET') {
+                    const db = readLocalDb();
+                    return sendJson(res, 200, {
+                        connected: true,
+                        mode: 'local-server',
+                        storageLabel: bindMode === 'lan' ? 'Local Office LAN Server' : 'Standalone Local PC DB',
+                        lanUrls: bindMode === 'lan' ? getLanUrls(localServerPort) : [],
+                        port: localServerPort,
+                        companySettings: { ...DEFAULT_COMPANY_SETTINGS, ...db.companySettings }
+                    });
+                }
+
                 // Auth: Login
                 if (pathname === '/api/auth/login' && req.method === 'POST') {
                     const body = await readJsonBody(req);
                     const username = String(body.username || '').trim().toLowerCase();
-                    const password = String(body.password || '');
+                    const password = String(body.password || '').trim();
                     const db = readLocalDb();
-                    const pwds = getLocalPasswords(db);
-
-                    if (username === 'admin' && password === pwds.admin) {
-                        return sendJson(res, 200, { success: true, role: 'admin', isAdmin: true, token: signLocalToken('admin') });
+                    const u = (db.users || []).find(x => String(x.username || '').toLowerCase() === username);
+                    if (!u || u.active === false || !verifyPassword(password, u.passwordHash)) {
+                        return sendJson(res, 401, { success: false, message: 'Invalid username or password.' });
                     }
-                    if ((username === 'staff' || username === 'user') && password === pwds.staff) {
-                        return sendJson(res, 200, { success: true, role: 'staff', isAdmin: false, token: signLocalToken('staff') });
-                    }
-                    return sendJson(res, 401, { error: 'Invalid credentials.' });
+                    const role = normalizeRole(u.role);
+                    return sendJson(res, 200, {
+                        success: true,
+                        role,
+                        user: { id: u.id, username: u.username, fullName: u.fullName, role },
+                        token: signLocalToken(u)
+                    });
                 }
 
                 // Auth: Verify
                 if (pathname === '/api/auth/verify' && req.method === 'GET') {
                     const user = getBearerUser(req);
                     if (!user) return sendJson(res, 401, { valid: false });
-                    return sendJson(res, 200, { valid: true, role: user.role, isAdmin: user.role === 'admin' });
+                    return sendJson(res, 200, {
+                        valid: true,
+                        role: user.role,
+                        user: { id: user.userId, username: user.username, fullName: user.fullName, role: user.role }
+                    });
                 }
 
-                // Auth: Change Passwords
-                if (pathname === '/api/auth/passwords' && req.method === 'POST') {
+                // Auth: Change Password
+                if (pathname === '/api/auth/change-password' && req.method === 'POST') {
                     const user = getBearerUser(req);
-                    if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' });
+                    if (!user || user.role !== 'admin') return sendJson(res, 403, { success: false, error: 'Admin access required.' });
                     const body = await readJsonBody(req);
                     const db = readLocalDb();
-                    const pwds = getLocalPasswords(db);
-                    if (body.admin && String(body.admin).trim().length >= 4) pwds.admin = String(body.admin).trim();
-                    if (body.staff && String(body.staff).trim().length >= 3) pwds.staff = String(body.staff).trim();
-                    db.passwords = pwds;
+                    const adminUser = db.users.find(u => String(u.username).toLowerCase() === String(user.username).toLowerCase()) || db.users.find(u => u.role === 'admin');
+                    if (!adminUser || !verifyPassword(body.currentPassword || '', adminUser.passwordHash)) {
+                        return sendJson(res, 401, { success: false, error: 'Incorrect current Admin password.' });
+                    }
+                    if (body.newAdminPassword && String(body.newAdminPassword).length >= 4) adminUser.passwordHash = hashPassword(body.newAdminPassword);
+                    if (body.newStaffPassword && String(body.newStaffPassword).length >= 4) {
+                        const s = db.users.find(u => String(u.username).toLowerCase() === 'staff');
+                        if (s) s.passwordHash = hashPassword(body.newStaffPassword);
+                    }
                     writeLocalDb(db);
-                    return sendJson(res, 200, { success: true });
+                    return sendJson(res, 200, { success: true, message: 'Password updated locally.' });
+                }
+
+                // Multi-User CRUD (Admin only)
+                if (pathname === '/api/users' && req.method === 'GET') {
+                    const user = getBearerUser(req);
+                    if (!user || user.role !== 'admin') return sendJson(res, 403, { success: false, error: 'Admin required.' });
+                    return sendJson(res, 200, { success: true, users: listSafeUsers(readLocalDb()) });
+                }
+
+                if (pathname === '/api/users' && req.method === 'POST') {
+                    const user = getBearerUser(req);
+                    if (!user || user.role !== 'admin') return sendJson(res, 403, { success: false, error: 'Admin required.' });
+                    const body = await readJsonBody(req);
+                    const username = String(body.username || '').trim().toLowerCase();
+                    const fullName = String(body.fullName || '').trim();
+                    const password = String(body.password || '');
+                    const role = normalizeRole(body.role);
+                    if (!/^[a-z0-9._-]{3,32}$/.test(username) || !fullName || password.length < 4) {
+                        return sendJson(res, 400, { success: false, error: 'Valid username, full name, and 4+ char password required.' });
+                    }
+                    const db = readLocalDb();
+                    if (db.users.some(u => String(u.username).toLowerCase() === username)) {
+                        return sendJson(res, 409, { success: false, error: `Username "${username}" already exists.` });
+                    }
+                    const newUser = {
+                        id: 'USR-' + crypto.randomBytes(4).toString('hex').toUpperCase(),
+                        username, fullName, role,
+                        passwordHash: hashPassword(password),
+                        active: true,
+                        createdAt: new Date().toISOString()
+                    };
+                    db.users.push(newUser);
+                    writeLocalDb(db);
+                    return sendJson(res, 200, { success: true, user: { id: newUser.id, username, fullName, role, active: true } });
+                }
+
+                if (pathname.startsWith('/api/users/') && (req.method === 'PUT' || req.method === 'DELETE')) {
+                    const user = getBearerUser(req);
+                    if (!user || user.role !== 'admin') return sendJson(res, 403, { success: false, error: 'Admin required.' });
+                    const id = decodeURIComponent(pathname.slice('/api/users/'.length));
+                    const db = readLocalDb();
+                    const target = db.users.find(u => u.id === id);
+                    if (!target) return sendJson(res, 404, { success: false, error: 'User not found.' });
+                    const otherAdmins = db.users.filter(u => u.id !== id && normalizeRole(u.role) === 'admin' && u.active !== false);
+
+                    if (req.method === 'DELETE') {
+                        if (user.userId === id) return sendJson(res, 400, { success: false, error: 'Cannot delete yourself.' });
+                        if (normalizeRole(target.role) === 'admin' && otherAdmins.length === 0) return sendJson(res, 400, { success: false, error: 'Cannot delete last active Admin.' });
+                        db.users = db.users.filter(u => u.id !== id);
+                        writeLocalDb(db);
+                        return sendJson(res, 200, { success: true, users: listSafeUsers(db) });
+                    }
+
+                    const body = await readJsonBody(req);
+                    const nextRole = body.role ? normalizeRole(body.role) : normalizeRole(target.role);
+                    const nextActive = body.active !== undefined ? Boolean(body.active) : target.active !== false;
+                    if (normalizeRole(target.role) === 'admin' && (nextRole !== 'admin' || !nextActive) && otherAdmins.length === 0) {
+                        return sendJson(res, 400, { success: false, error: 'Cannot demote/disable last active Admin.' });
+                    }
+                    if (body.fullName) target.fullName = String(body.fullName).trim();
+                    target.role = nextRole;
+                    target.active = nextActive;
+                    if (body.password && String(body.password).length >= 4) target.passwordHash = hashPassword(body.password);
+                    writeLocalDb(db);
+                    return sendJson(res, 200, { success: true, users: listSafeUsers(db) });
+                }
+
+                // White-Label Settings
+                if (pathname === '/api/settings/company' && req.method === 'POST') {
+                    const user = getBearerUser(req);
+                    if (!user || user.role !== 'admin') return sendJson(res, 403, { success: false, error: 'Admin required.' });
+                    const body = await readJsonBody(req);
+                    const db = readLocalDb();
+                    db.companySettings = { ...DEFAULT_COMPANY_SETTINGS, ...body };
+                    writeLocalDb(db);
+                    return sendJson(res, 200, { success: true, companySettings: db.companySettings });
+                }
+
+                // Atomic Dispatch Check-Out
+                if (pathname === '/api/dispatch/checkout' && req.method === 'POST') {
+                    const user = getBearerUser(req);
+                    if (!user || (user.role !== 'admin' && user.role !== 'storekeeper')) return sendJson(res, 403, { success: false, error: 'Operator access required.' });
+                    const { assetIds, eventName, handler, phone, expectedReturn, notes } = await readJsonBody(req);
+                    const db = readLocalDb();
+                    const todayCompact = new Date().toISOString().split('T')[0].replace(/-/g, '');
+                    const challanNo = `DSP-${todayCompact}-${String(db.dispatches.length + 1).padStart(3, '0')}`;
+                    const nowIso = new Date().toISOString();
+                    const operatorLabel = `${user.fullName} (${user.role.toUpperCase()})`;
+
+                    const dispatchItems = [];
+                    const updatedAssets = [];
+                    for (const rawId of (assetIds || [])) {
+                        const asset = db.assets.find(a => String(a.id) === String(rawId));
+                        if (!asset) return sendJson(res, 404, { success: false, error: `Asset ${rawId} not found.` });
+                        if (asset.status === 'Dispatched') return sendJson(res, 409, { success: false, error: `Conflict: ${asset.tag} is already dispatched!` });
+                        if (asset.status === 'Retired') return sendJson(res, 400, { success: false, error: `Cannot dispatch Retired asset: ${asset.tag}.` });
+                        dispatchItems.push({ assetId: asset.id, tag: asset.tag, name: asset.name, serial: asset.serial || '', category: asset.category || '', previousStatus: asset.status, returned: false, returnedAt: null });
+                    }
+                    dispatchItems.forEach(di => {
+                        const asset = db.assets.find(a => String(a.id) === String(di.assetId));
+                        if (asset) { asset.status = 'Dispatched'; asset.activeDispatchId = challanNo; updatedAssets.push(asset); }
+                    });
+                    const newDispatch = { id: challanNo, createdAt: nowIso, eventName: String(eventName || '').trim(), handler: String(handler || '').trim(), phone: String(phone || '').trim(), expectedReturn: String(expectedReturn || '').trim(), notes: String(notes || '').trim(), status: 'Out', operator: operatorLabel, items: dispatchItems };
+                    db.dispatches.unshift(newDispatch);
+                    const tx = { id: 'TX-' + Date.now(), timestamp: nowIso, type: 'Status Change', assetTag: challanNo, assetName: `${dispatchItems.length} Dispatched Item(s)`, details: `Storage Check-Out to "${newDispatch.eventName}" via ${newDispatch.handler}.`, operator: operatorLabel };
+                    db.transactions.unshift(tx);
+                    writeLocalDb(db);
+                    return sendJson(res, 200, { success: true, dispatch: newDispatch, updatedAssets, transaction: tx });
+                }
+
+                // Atomic Dispatch Check-In
+                if (pathname === '/api/dispatch/checkin' && req.method === 'POST') {
+                    const user = getBearerUser(req);
+                    if (!user || (user.role !== 'admin' && user.role !== 'storekeeper')) return sendJson(res, 403, { success: false, error: 'Operator access required.' });
+                    const { dispatchId, assetTags, markAll } = await readJsonBody(req);
+                    const db = readLocalDb();
+                    const dsp = db.dispatches.find(d => d.id === String(dispatchId));
+                    if (!dsp) return sendJson(res, 404, { success: false, error: 'Dispatch not found.' });
+                    const tagsUpper = Array.isArray(assetTags) ? assetTags.map(t => String(t).trim().toUpperCase()) : [];
+                    const nowIso = new Date().toISOString();
+                    const operatorLabel = `${user.fullName} (${user.role.toUpperCase()})`;
+                    const checkedIn = [];
+                    const updatedAssets = [];
+                    for (const item of dsp.items) {
+                        if (item.returned) continue;
+                        if (!markAll && !tagsUpper.includes(String(item.tag || '').toUpperCase())) continue;
+                        item.returned = true; item.returnedAt = nowIso; item.checkedInBy = operatorLabel;
+                        checkedIn.push(item);
+                        const asset = db.assets.find(a => a.id === item.assetId || String(a.tag || '').toUpperCase() === String(item.tag || '').toUpperCase());
+                        if (asset) { asset.status = asset.assignedUser ? 'Assigned' : 'Available'; delete asset.activeDispatchId; updatedAssets.push(asset); }
+                    }
+                    if (checkedIn.length === 0) return sendJson(res, 400, { success: false, error: 'No matching unreturned items.' });
+                    const remaining = dsp.items.filter(i => !i.returned).length;
+                    dsp.status = remaining === 0 ? 'Returned' : 'Partial Return';
+                    const tx = { id: 'TX-' + Date.now(), timestamp: nowIso, type: 'Return', assetTag: checkedIn.length === 1 ? checkedIn[0].tag : dsp.id, assetName: checkedIn.length === 1 ? checkedIn[0].name : `${checkedIn.length} Returned Item(s)`, details: `Checked back into storage from ${dsp.id} (${dsp.eventName}).`, operator: operatorLabel };
+                    db.transactions.unshift(tx);
+                    writeLocalDb(db);
+                    return sendJson(res, 200, { success: true, dispatch: dsp, updatedAssets, transaction: tx });
+                }
+
+                // Atomic Bulk Stock Adjustment
+                if (pathname === '/api/bulk/adjust' && req.method === 'POST') {
+                    const user = getBearerUser(req);
+                    if (!user || (user.role !== 'admin' && user.role !== 'storekeeper')) return sendJson(res, 403, { success: false, error: 'Operator access required.' });
+                    const { id, action, quantity, eventName, handler, notes } = await readJsonBody(req);
+                    const qty = parseInt(quantity, 10);
+                    const db = readLocalDb();
+                    const item = db.bulkStock.find(b => b.id === String(id));
+                    if (!item || !Number.isFinite(qty) || qty <= 0) return sendJson(res, 400, { success: false, error: 'Invalid item or quantity.' });
+                    if (action === 'in') { item.totalQty += qty; item.availableQty += qty; }
+                    else if (action === 'out') { if (qty > item.availableQty) return sendJson(res, 400, { success: false, error: `Only ${item.availableQty} available.` }); item.availableQty -= qty; item.outQty = (item.outQty || 0) + qty; }
+                    else if (action === 'return') { const r = Math.min(qty, item.outQty || qty); item.outQty = Math.max(0, (item.outQty || 0) - r); item.availableQty = Math.min(item.totalQty, item.availableQty + r); }
+                    else if (action === 'damaged') { if (qty > item.availableQty) return sendJson(res, 400, { success: false, error: `Only ${item.availableQty} available.` }); item.availableQty -= qty; item.totalQty = Math.max(0, item.totalQty - qty); }
+                    const tx = { id: 'TX-' + Date.now(), timestamp: new Date().toISOString(), type: action === 'return' ? 'Return' : 'Bulk Stock', assetTag: item.sku, assetName: `${item.name} (${qty} ${item.unit || 'pcs'})`, details: `${action.toUpperCase()} ${qty}${eventName ? ' • ' + eventName : ''}${handler ? ' • ' + handler : ''}${notes ? ' • ' + notes : ''}`, operator: `${user.fullName} (${user.role.toUpperCase()})` };
+                    db.transactions.unshift(tx);
+                    writeLocalDb(db);
+                    return sendJson(res, 200, { success: true, item, transaction: tx });
+                }
+
+                // Per-Record Upsert / Delete
+                if (pathname.startsWith('/api/records/')) {
+                    const parts = pathname.slice('/api/records/'.length).split('/');
+                    const col = parts[0];
+                    if (!VALID_COLLECTIONS.includes(col)) return sendJson(res, 400, { success: false, error: 'Invalid collection.' });
+                    const user = getBearerUser(req);
+                    if (parts[1] === 'upsert' && req.method === 'POST') {
+                        if (!user || (user.role !== 'admin' && user.role !== 'storekeeper')) return sendJson(res, 403, { success: false, error: 'Operator required.' });
+                        const rec = await readJsonBody(req);
+                        const db = readLocalDb();
+                        const idx = db[col].findIndex(r => String(r.id) === String(rec.id));
+                        if (idx >= 0) db[col][idx] = rec; else db[col].unshift(rec);
+                        writeLocalDb(db);
+                        return sendJson(res, 200, { success: true, record: rec });
+                    }
+                    if (parts[1] && req.method === 'DELETE') {
+                        if (!user || user.role !== 'admin') return sendJson(res, 403, { success: false, error: 'Admin required.' });
+                        const delId = decodeURIComponent(parts[1]);
+                        const db = readLocalDb();
+                        db[col] = db[col].filter(r => String(r.id) !== delId);
+                        writeLocalDb(db);
+                        return sendJson(res, 200, { success: true });
+                    }
                 }
 
                 // DB: Load State
                 if (pathname === '/api/db/state' && req.method === 'GET') {
                     const user = getBearerUser(req);
-                    if (!user) return sendJson(res, 401, { error: 'Authentication required.' });
+                    if (!user) return sendJson(res, 401, { success: false, error: 'Authentication required.' });
                     const db = readLocalDb();
-                    const safeState = {};
-                    for (const k of ALLOWED_STATE_KEYS) {
-                        if (db[k] !== undefined) safeState[k] = db[k];
-                    }
-                    return sendJson(res, 200, { connected: true, mode: 'local-desktop', state: safeState });
-                }
-
-                // DB: Save Key
-                if (pathname.startsWith('/api/db/save/') && req.method === 'POST') {
-                    const user = getBearerUser(req);
-                    if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' });
-                    const key = decodeURIComponent(pathname.slice('/api/db/save/'.length));
-                    if (!ALLOWED_STATE_KEYS.includes(key)) return sendJson(res, 400, { error: 'Invalid state key.' });
-                    const body = await readJsonBody(req);
-                    const db = readLocalDb();
-                    db[key] = body.value;
-                    writeLocalDb(db);
-                    return sendJson(res, 200, { success: true });
+                    return sendJson(res, 200, {
+                        success: true,
+                        mode: 'local-server',
+                        lanUrls: bindMode === 'lan' ? getLanUrls(localServerPort) : [],
+                        data: {
+                            assets: db.assets,
+                            vendors: db.vendors,
+                            employees: db.employees,
+                            maintenance: db.maintenance,
+                            transactions: db.transactions,
+                            dispatches: db.dispatches,
+                            bulkStock: db.bulkStock,
+                            categories: db.categories,
+                            departments: db.departments,
+                            companySettings: { ...DEFAULT_COMPANY_SETTINGS, ...db.companySettings }
+                        }
+                    });
                 }
 
                 // DB: Sync All
                 if (pathname === '/api/db/sync-all' && req.method === 'POST') {
                     const user = getBearerUser(req);
-                    if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' });
+                    if (!user || (user.role !== 'admin' && user.role !== 'storekeeper')) return sendJson(res, 403, { success: false, error: 'Operator access required.' });
                     const body = await readJsonBody(req);
                     const db = readLocalDb();
-                    for (const k of ALLOWED_STATE_KEYS) {
+                    const keys = user.role === 'admin'
+                        ? ['assets', 'vendors', 'employees', 'maintenance', 'transactions', 'categories', 'departments', 'dispatches', 'bulkStock', 'companySettings']
+                        : ['assets', 'maintenance', 'transactions', 'dispatches', 'bulkStock'];
+                    for (const k of keys) {
                         if (body[k] !== undefined) db[k] = body[k];
                     }
                     writeLocalDb(db);
-                    return sendJson(res, 200, { success: true, message: 'Saved to local desktop database.' });
+                    return sendJson(res, 200, { success: true, message: 'Saved to Local Office Server Database.' });
                 }
 
-                // Static web-bundle file serving
+                // Static web-bundle serving
                 let relPath = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
                 let filePath = path.resolve(webRoot, relPath);
                 if (!filePath.startsWith(webRoot) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
@@ -265,13 +576,14 @@ function ensureLocalServer() {
                 fs.createReadStream(filePath).pipe(res);
             } catch (err) {
                 res.writeHead(500, { 'Content-Type': 'text/plain' });
-                res.end('Internal Local Server Error: ' + err.message);
+                res.end('Local Server Error: ' + err.message);
             }
         });
 
         localServer.on('error', reject);
-        localServer.listen(0, '127.0.0.1', () => {
+        localServer.listen(listenPort, host, () => {
             localServerPort = localServer.address().port;
+            localServerBindMode = bindMode;
             resolve(`http://127.0.0.1:${localServerPort}`);
         });
     });
@@ -281,11 +593,7 @@ function ensureLocalServer() {
 function pingServer(baseUrl, timeoutMs = 12000) {
     return new Promise((resolve) => {
         let target;
-        try {
-            target = new URL('/healthz', baseUrl);
-        } catch (_e) {
-            return resolve(false);
-        }
+        try { target = new URL('/healthz', baseUrl); } catch (_e) { return resolve(false); }
         const client = target.protocol === 'https:' ? https : http;
         const req = client.get(target.toString(), { timeout: timeoutMs }, (res) => {
             res.resume();
@@ -306,20 +614,26 @@ async function connectUsingConfig() {
     const cfg = readConfig();
     buildAppMenu();
 
-    if (cfg.mode === 'local') {
+    if (cfg.mode === 'local' || cfg.mode === 'lan') {
         try {
-            const localUrl = await ensureLocalServer();
+            const localUrl = await ensureLocalServer(cfg.mode, cfg.lanPort || 3000);
             activeTargetUrl = localUrl;
             if (mainWindow && !mainWindow.isDestroyed()) {
-                mainWindow.setTitle('IMS Inventory Manager — Local Offline Mode');
+                const lanList = cfg.mode === 'lan' ? getLanUrls(localServerPort) : [];
+                const titleSuffix = cfg.mode === 'lan' && lanList.length > 0
+                    ? `Local Office Server (${lanList[0]})`
+                    : (cfg.mode === 'lan' ? `Local Office Server (Port ${localServerPort})` : 'Standalone Offline Mode');
+                mainWindow.setTitle(`IMS Inventory Manager — ${titleSuffix}`);
                 await mainWindow.loadURL(localUrl);
             }
         } catch (err) {
-            dialog.showErrorBox('Local Mode Error', `Could not start built-in local server:\n${err.message}`);
+            dialog.showErrorBox('Local Server Error', `Could not start built-in local server (Port ${cfg.lanPort || 3000} may be in use):\n${err.message}`);
+            openSettingsDialog();
         }
         return;
     }
 
+    await stopLocalServer();
     const targetUrl = (cfg.mode === 'custom' && cfg.customUrl) ? cfg.customUrl : (cfg.cloudUrl || DEFAULT_CLOUD_URL);
     activeTargetUrl = targetUrl;
 
@@ -332,27 +646,26 @@ async function connectUsingConfig() {
         });
     }
 
-    // Retry up to 4 times (~45 seconds total) to absorb Render free-tier cold start
     for (let attempt = 1; attempt <= 4; attempt++) {
         if (!mainWindow || mainWindow.isDestroyed()) return;
         const ok = await pingServer(targetUrl, 12000);
         if (ok) {
-            mainWindow.setTitle('IMS Inventory Manager — Cloud Sync');
+            mainWindow.setTitle(`IMS Inventory Manager — ${cfg.mode === 'custom' ? 'Custom Server' : 'Cloud Sync'}`);
             await mainWindow.loadURL(targetUrl);
             return;
         }
         if (attempt < 4) {
             sendSplashStatus({
                 message: `Server waking up (attempt ${attempt + 1}/4)...`,
-                detail: 'Still waiting for cloud server response. You can also switch to Offline Local Mode below.',
+                detail: 'Still waiting for server response. You can also switch to Local Office Server below.',
                 error: false
             });
         }
     }
 
     sendSplashStatus({
-        message: 'Unable to reach Cloud Server',
-        detail: `Could not connect to ${targetUrl}. Check your internet connection, click Retry Cloud, or switch to Offline Local Mode.`,
+        message: 'Unable to reach Server',
+        detail: `Could not connect to ${targetUrl}. Check internet/network, click Retry Cloud, or switch to Local Office Server Mode.`,
         error: true
     });
 }
@@ -376,18 +689,13 @@ function createMainWindow() {
         }
     });
 
-    mainWindow.once('ready-to-show', () => {
-        mainWindow.show();
-    });
+    mainWindow.once('ready-to-show', () => mainWindow.show());
 
-    // Support QR Label Printer, Delivery Challan, and Asset Handover Pass popups
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-        // External http(s) links outside our own host open in default browser
         if (url && /^https?:\/\//i.test(url) && !url.startsWith(activeTargetUrl) && !url.startsWith('http://127.0.0.1')) {
             shell.openExternal(url);
             return { action: 'deny' };
         }
-        // Blank / print preview popups open as printable child Electron windows
         return {
             action: 'allow',
             overrideBrowserWindowOptions: {
@@ -395,10 +703,7 @@ function createMainWindow() {
                 height: 780,
                 icon: path.join(__dirname, 'build', 'icon.png'),
                 autoHideMenuBar: false,
-                webPreferences: {
-                    contextIsolation: true,
-                    nodeIntegration: false
-                }
+                webPreferences: { contextIsolation: true, nodeIntegration: false }
             }
         };
     });
@@ -417,10 +722,7 @@ function createMainWindow() {
         childWin.setMenu(printMenu);
     });
 
-    mainWindow.on('closed', () => {
-        mainWindow = null;
-    });
-
+    mainWindow.on('closed', () => { mainWindow = null; });
     connectUsingConfig();
 }
 
@@ -430,8 +732,8 @@ function openSettingsDialog() {
         return;
     }
     settingsWindow = new BrowserWindow({
-        width: 500,
-        height: 450,
+        width: 530,
+        height: 550,
         resizable: false,
         minimizable: false,
         maximizable: false,
@@ -441,17 +743,11 @@ function openSettingsDialog() {
         icon: path.join(__dirname, 'build', 'icon.png'),
         backgroundColor: '#0f172a',
         autoHideMenuBar: true,
-        webPreferences: {
-            preload: path.join(__dirname, 'preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false
-        }
+        webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
     });
     settingsWindow.setMenuBarVisibility(false);
     settingsWindow.loadFile(path.join(__dirname, 'settings.html'));
-    settingsWindow.on('closed', () => {
-        settingsWindow = null;
-    });
+    settingsWindow.on('closed', () => { settingsWindow = null; });
 }
 
 // ================= APPLICATION MENU =================
@@ -472,9 +768,7 @@ function buildAppMenu() {
                 {
                     label: 'Reload App',
                     accelerator: 'CmdOrCtrl+R',
-                    click: () => {
-                        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload();
-                    }
+                    click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload(); }
                 },
                 { type: 'separator' },
                 { role: 'quit', label: 'Exit IMS Inventory' }
@@ -484,22 +778,22 @@ function buildAppMenu() {
             label: 'Server Mode',
             submenu: [
                 {
-                    label: '☁️ Cloud Sync Mode (IMS Live Server)',
+                    label: '☁️ Cloud Sync Mode (Neon Live Server)',
                     type: 'radio',
                     checked: cfg.mode === 'cloud',
-                    click: () => {
-                        writeConfig({ mode: 'cloud' });
-                        connectUsingConfig();
-                    }
+                    click: () => { writeConfig({ mode: 'cloud' }); connectUsingConfig(); }
                 },
                 {
-                    label: '💻 Standalone Local PC Mode (Offline)',
+                    label: '🏢 Local Office Server (Shared on Wi-Fi / LAN)',
+                    type: 'radio',
+                    checked: cfg.mode === 'lan',
+                    click: () => { writeConfig({ mode: 'lan' }); connectUsingConfig(); }
+                },
+                {
+                    label: '💻 Standalone Local PC Mode (Private Offline)',
                     type: 'radio',
                     checked: cfg.mode === 'local',
-                    click: () => {
-                        writeConfig({ mode: 'local' });
-                        connectUsingConfig();
-                    }
+                    click: () => { writeConfig({ mode: 'local' }); connectUsingConfig(); }
                 },
                 {
                     label: '🌐 Custom Server URL...',
@@ -509,35 +803,41 @@ function buildAppMenu() {
                 },
                 { type: 'separator' },
                 {
-                    label: '⚙️ Configure Server Settings...',
-                    click: () => openSettingsDialog()
+                    label: '📶 Show Office Wi-Fi / LAN Access URL',
+                    click: () => {
+                        if (localServerBindMode === 'lan' && localServerPort) {
+                            const urls = getLanUrls(localServerPort);
+                            dialog.showMessageBox(mainWindow, {
+                                type: 'info',
+                                title: 'Local Office LAN Server Active',
+                                message: 'Other Office PCs & Phones on the same Wi-Fi can open:',
+                                detail: (urls.length > 0 ? urls.join('\n') : `http://localhost:${localServerPort}`) + `\n\nDatabase File:\n${getLocalDbPath()}`
+                            });
+                        } else {
+                            dialog.showMessageBox(mainWindow, {
+                                type: 'info',
+                                title: 'Not in Local Office LAN Mode',
+                                message: 'Switch to "🏢 Local Office Server (Shared on Wi-Fi / LAN)" to let phones & other office PCs connect to this computer.'
+                            });
+                        }
+                    }
                 },
-                {
-                    label: '📂 Open Local Data Folder',
-                    click: () => shell.openPath(app.getPath('userData'))
-                }
+                { label: '⚙️ Configure Server Settings...', click: () => openSettingsDialog() },
+                { label: '📂 Open Local Data Folder', click: () => shell.openPath(app.getPath('userData')) }
             ]
         },
         {
             label: 'Edit',
             submenu: [
-                { role: 'undo' },
-                { role: 'redo' },
-                { type: 'separator' },
-                { role: 'cut' },
-                { role: 'copy' },
-                { role: 'paste' },
-                { role: 'selectAll' }
+                { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+                { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }
             ]
         },
         {
             label: 'View',
             submenu: [
-                { role: 'zoomIn' },
-                { role: 'zoomOut' },
-                { role: 'resetZoom' },
-                { type: 'separator' },
-                { role: 'togglefullscreen' }
+                { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' },
+                { type: 'separator' }, { role: 'togglefullscreen' }
             ]
         },
         {
@@ -551,68 +851,50 @@ function buildAppMenu() {
                     label: 'About IMS Inventory Manager',
                     click: () => {
                         const c = readConfig();
-                        const modeLabel = c.mode === 'local'
-                            ? 'Standalone Local PC Mode (Offline Database)'
-                            : (c.mode === 'custom' ? `Custom Server (${c.customUrl})` : `Cloud Sync (${DEFAULT_CLOUD_URL})`);
+                        const modeLabels = {
+                            cloud: `Cloud Sync (${DEFAULT_CLOUD_URL})`,
+                            lan: `Local Office Server (LAN Port ${c.lanPort || 3000})`,
+                            local: 'Standalone Local PC Mode (Offline)',
+                            custom: `Custom Server (${c.customUrl})`
+                        };
                         dialog.showMessageBox(mainWindow, {
                             type: 'info',
                             title: 'About IMS Inventory Manager',
-                            message: 'IMS IT Asset & Inventory Manager',
-                            detail: `Version: ${app.getVersion()}\nCompany: Integrated Marketing Services Ltd.\nCurrent Mode: ${modeLabel}\nLocal Data Folder: ${app.getPath('userData')}`
+                            message: 'IMS IT Asset & Inventory Manager (Stage 3)',
+                            detail: `Version: ${app.getVersion()}\nCurrent Mode: ${modeLabels[c.mode] || c.mode}\nLocal Data Folder: ${app.getPath('userData')}`
                         });
                     }
                 }
             ]
         }
     ];
-
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 // ================= IPC HANDLERS =================
 ipcMain.handle('desktop:get-config', () => readConfig());
-
 ipcMain.handle('desktop:save-config', (_evt, newCfg) => {
     const saved = writeConfig(newCfg);
     if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close();
     connectUsingConfig();
     return saved;
 });
-
 ipcMain.on('desktop:retry-connection', () => connectUsingConfig());
-
-ipcMain.on('desktop:switch-to-local', () => {
-    writeConfig({ mode: 'local' });
-    connectUsingConfig();
-});
-
+ipcMain.on('desktop:switch-to-local', () => { writeConfig({ mode: 'local' }); connectUsingConfig(); });
+ipcMain.on('desktop:switch-to-lan', () => { writeConfig({ mode: 'lan' }); connectUsingConfig(); });
 ipcMain.on('desktop:open-settings', () => openSettingsDialog());
-
-ipcMain.on('desktop:close-settings', () => {
-    if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close();
-});
+ipcMain.on('desktop:close-settings', () => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close(); });
 
 // ================= APP LIFECYCLE =================
 app.whenReady().then(() => {
-    // Allow camera access for QR/barcode scanning inside the desktop app
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-        if (permission === 'media' || permission === 'clipboard-read' || permission === 'notifications') {
-            callback(true);
-        } else {
-            callback(false);
-        }
+        callback(permission === 'media' || permission === 'clipboard-read' || permission === 'notifications');
     });
-
     createMainWindow();
-
-    app.on('activate', () => {
-        if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
-    });
+    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); });
 });
 
 app.on('window-all-closed', () => {
-    if (localServer) {
-        try { localServer.close(); } catch (_e) {}
-    }
+    stopLocalServer();
     if (process.platform !== 'darwin') app.quit();
 });

@@ -9,41 +9,43 @@
         font-family: 'Segoe UI', -apple-system, sans-serif;
         background: #0f172a;
         color: #f8fafc;
-        padding: 20px 22px;
+        padding: 18px 22px;
         font-size: 13px;
     }
     h2 { font-size: 17px; margin-bottom: 4px; }
-    .sub { color: #94a3b8; font-size: 12px; margin-bottom: 16px; }
+    .sub { color: #94a3b8; font-size: 12px; margin-bottom: 14px; }
     .option {
         display: flex;
         gap: 10px;
         align-items: flex-start;
-        padding: 12px;
+        padding: 11px 12px;
         border-radius: 10px;
         border: 1px solid rgba(255, 255, 255, 0.12);
         background: rgba(255, 255, 255, 0.04);
-        margin-bottom: 10px;
+        margin-bottom: 9px;
         cursor: pointer;
     }
     .option:hover { border-color: rgba(236, 32, 40, 0.5); }
     .option input[type="radio"] { margin-top: 3px; accent-color: #ec2028; }
-    .option strong { display: block; font-size: 13.5px; color: #fff; }
+    .option strong { display: block; font-size: 13px; color: #fff; }
     .option span { display: block; font-size: 11.5px; color: #94a3b8; margin-top: 2px; line-height: 1.4; }
     .url-input {
         width: 100%;
-        margin-top: 8px;
-        padding: 8px 10px;
+        margin-top: 7px;
+        padding: 7px 10px;
         border-radius: 6px;
         border: 1px solid rgba(255, 255, 255, 0.18);
         background: #020617;
         color: #f8fafc;
         font-size: 12.5px;
     }
+    .inline-row { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
+    .inline-row input { width: 96px; margin-top: 0; }
     .actions {
         display: flex;
         justify-content: flex-end;
         gap: 8px;
-        margin-top: 16px;
+        margin-top: 14px;
     }
     button {
         padding: 8px 16px;
@@ -57,36 +59,48 @@
     }
     button.primary { background: #ec2028; border-color: #ec2028; }
     button.primary:hover { background: #d61b22; }
-    .err { color: #fca5a5; font-size: 12px; margin-top: 6px; min-height: 16px; }
+    .err { color: #fca5a5; font-size: 12px; margin-top: 4px; min-height: 16px; }
 </style>
 </head>
 <body>
     <h2>Server Connection Mode</h2>
-    <p class="sub">Choose whether this Windows PC syncs with the live cloud database or runs completely offline.</p>
+    <p class="sub">Choose between Cloud sync, Local Office Wi-Fi Server, Offline PC, or a Custom Server URL.</p>
 
     <form id="settings-form">
         <label class="option">
             <input type="radio" name="mode" value="cloud">
             <div>
-                <strong>☁️ Cloud Sync Mode (Recommended)</strong>
-                <span>Connects to IMS Live Cloud (<code>https://ims-stock-inventory.onrender.com</code>). Syncs live with phones and other office PCs.</span>
+                <strong>☁️ Cloud Sync Mode (Neon PostgreSQL)</strong>
+                <span>Connects to live Cloud (<code>https://ims-stock-inventory.onrender.com</code>). Syncs globally with phones &amp; office PCs.</span>
+            </div>
+        </label>
+
+        <label class="option">
+            <input type="radio" name="mode" value="lan">
+            <div style="width:100%;">
+                <strong>🏢 Local Office Server Mode (Shared on Office Wi-Fi / LAN)</strong>
+                <span>Turns this PC into the office local server. Phones &amp; other PCs on the same Wi-Fi connect to this PC's LAN URL (no internet required).</span>
+                <div class="inline-row">
+                    <span style="margin-top:0;">Local Port:</span>
+                    <input type="number" id="lan-port" class="url-input" min="1024" max="65535" value="3000">
+                </div>
             </div>
         </label>
 
         <label class="option">
             <input type="radio" name="mode" value="local">
             <div>
-                <strong>💻 Standalone Local PC Mode (Offline)</strong>
-                <span>Runs 100% offline using a built-in local database saved directly on this Windows computer. Ideal for single-PC use without internet.</span>
+                <strong>💻 Standalone Local PC Mode (Private Offline)</strong>
+                <span>Runs 100% offline only on this computer using a local persistent database file.</span>
             </div>
         </label>
 
         <label class="option">
             <input type="radio" name="mode" value="custom">
             <div style="width:100%;">
-                <strong>🌐 Custom Company Server URL</strong>
-                <span>Point this desktop app to your own self-hosted Render, office LAN, or VPS server URL.</span>
-                <input type="url" id="custom-url" class="url-input" placeholder="https://your-company-inventory.onrender.com">
+                <strong>🌐 Custom Server URL (Connect to another Office PC or Cloud)</strong>
+                <span>Enter another PC's Local LAN URL (e.g. <code>http://192.168.1.50:3000</code>) or your own company server URL.</span>
+                <input type="url" id="custom-url" class="url-input" placeholder="http://192.168.1.50:3000 or https://your-server.onrender.com">
             </div>
         </label>
 
@@ -100,6 +114,7 @@
 
     <script>
         const customInput = document.getElementById('custom-url');
+        const lanPortInput = document.getElementById('lan-port');
         const errMsg = document.getElementById('err-msg');
 
         (async () => {
@@ -108,6 +123,7 @@
             const radio = document.querySelector(`input[name="mode"][value="${cfg.mode || 'cloud'}"]`);
             if (radio) radio.checked = true;
             customInput.value = cfg.customUrl || '';
+            lanPortInput.value = cfg.lanPort || 3000;
         })();
 
         document.getElementById('btn-cancel').addEventListener('click', () => {
@@ -120,13 +136,18 @@
             const selected = document.querySelector('input[name="mode"]:checked');
             const mode = selected ? selected.value : 'cloud';
             const customUrl = customInput.value.trim().replace(/\/+$/, '');
+            const lanPort = parseInt(lanPortInput.value, 10) || 3000;
 
             if (mode === 'custom' && !/^https?:\/\/.+/i.test(customUrl)) {
                 errMsg.textContent = 'Please enter a valid http:// or https:// server URL.';
                 return;
             }
+            if (mode === 'lan' && (lanPort < 1024 || lanPort > 65535)) {
+                errMsg.textContent = 'Please enter a valid port number between 1024 and 65535.';
+                return;
+            }
             if (window.imsDesktop) {
-                await window.imsDesktop.saveConfig({ mode, customUrl });
+                await window.imsDesktop.saveConfig({ mode, customUrl, lanPort });
             }
         });
     </script>

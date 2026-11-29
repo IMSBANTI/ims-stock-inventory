@@ -9,6 +9,7 @@ desktop/web-bundle/
 # Environment variables & secrets (Neon connection strings)
 .env
 .env.local
+data/
 
 # Operating System Files
 .DS_Store

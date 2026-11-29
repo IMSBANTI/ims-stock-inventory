@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('imsDesktop', {
     saveConfig: (cfg) => ipcRenderer.invoke('desktop:save-config', cfg),
     retryConnection: () => ipcRenderer.send('desktop:retry-connection'),
     switchToLocal: () => ipcRenderer.send('desktop:switch-to-local'),
+    switchToLan: () => ipcRenderer.send('desktop:switch-to-lan'),
     openSettings: () => ipcRenderer.send('desktop:open-settings'),
     closeSettings: () => ipcRenderer.send('desktop:close-settings'),
     onStatusUpdate: (cb) => {

@@ -86,10 +86,11 @@
 
         <div class="actions">
             <button type="button" class="primary" id="btn-retry" style="display:none;">↻ Retry Cloud</button>
-            <button type="button" id="btn-local">💻 Offline Local Mode</button>
+            <button type="button" id="btn-lan">🏢 Local Office Server</button>
+            <button type="button" id="btn-local">💻 Offline PC</button>
             <button type="button" id="btn-settings">⚙️ Server Settings</button>
         </div>
-        <div class="footer">Tip: Switch modes anytime from the top menu → Server Mode</div>
+        <div class="footer">Tip: Switch between Cloud &amp; Local Server anytime from top menu → Server Mode</div>
     </div>
 
     <script>
@@ -115,6 +116,7 @@
         }
 
         btnRetry.addEventListener('click', () => window.imsDesktop && window.imsDesktop.retryConnection());
+        document.getElementById('btn-lan').addEventListener('click', () => window.imsDesktop && window.imsDesktop.switchToLan());
         document.getElementById('btn-local').addEventListener('click', () => window.imsDesktop && window.imsDesktop.switchToLocal());
         document.getElementById('btn-settings').addEventListener('click', () => window.imsDesktop && window.imsDesktop.openSettings());
     </script>

@@ -8,11 +8,26 @@ let state = {
     maintenance: [],
     transactions: [],
     dispatches: [],
+    bulkStock: [],
+    companySettings: {
+        companyName: 'Integrated Marketing Services Ltd.',
+        shortName: 'IMS',
+        subtitle: 'IT Asset & Storage Inventory',
+        currencySymbol: '৳',
+        currencyLocale: 'en-IN',
+        address: 'Dhaka, Bangladesh',
+        phone: '',
+        email: ''
+    },
     categories: ['Laptop', 'Computer', 'Printer', 'UPS', 'Accessory', 'Monitor', 'Scanner'],
     departments: ['IT Consultant', 'Studio', 'Human Resources', 'Finance & Accounts', 'IT', 'Operations', 'Business Development', 'Outsourcing', 'CLAN'],
     theme: 'dark',
-    role: 'guest', // 'guest', 'admin', 'staff'
+    role: 'guest', // 'guest', 'admin', 'storekeeper', 'viewer'
     isAdmin: false,
+    canOperate: false,
+    currentUser: null,
+    serverMode: 'local-browser', // 'neon-postgresql', 'local-server', 'local-browser'
+    lanUrls: [],
     authToken: '',
     adminPassword: 'queenbee',
     staffPassword: 'ims'
@@ -67,9 +82,36 @@ function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
+function getCompanySettings() {
+    return Object.assign({
+        companyName: 'Integrated Marketing Services Ltd.',
+        shortName: 'IMS',
+        subtitle: 'IT Asset & Storage Inventory',
+        currencySymbol: '৳',
+        currencyLocale: 'en-IN',
+        address: 'Dhaka, Bangladesh',
+        phone: '',
+        email: ''
+    }, state.companySettings || {});
+}
+
 function formatTaka(val) {
+    const cs = getCompanySettings();
     const num = parseFloat(val) || 0;
-    return '৳' + num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return cs.currencySymbol + num.toLocaleString(cs.currencyLocale || 'en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function formatCurrencyInt(val) {
+    const cs = getCompanySettings();
+    const num = Math.round(parseFloat(val) || 0);
+    return cs.currencySymbol + num.toLocaleString(cs.currencyLocale || 'en-IN');
+}
+
+function getCurrentOperatorLabel() {
+    if (state.currentUser && state.currentUser.fullName) {
+        return `${state.currentUser.fullName} (${String(state.role || 'user').toUpperCase()})`;
+    }
+    return `Operator (${String(state.role || 'admin').toUpperCase()})`;
 }
 
 function getAuthHeaders() {
@@ -326,32 +368,70 @@ async function checkServerStatus() {
         const res = await fetch('/api/db/status');
         if (res.ok) {
             const status = await res.json();
-            if (status && status.connected && status.mode === 'neon-postgresql') {
+            if (status && status.companySettings) {
+                state.companySettings = Object.assign({}, getCompanySettings(), status.companySettings);
+                applyCompanyBranding();
+            }
+            state.lanUrls = Array.isArray(status.lanUrls) ? status.lanUrls : [];
+            if (status && status.connected && (status.mode === 'neon-postgresql' || status.mode === 'local-server')) {
                 window.IMS_NEON_ACTIVE = true;
-                updateNeonSettingsInfo(true);
+                state.serverMode = status.mode;
+                updateNeonSettingsInfo(true, status.mode, state.lanUrls);
             } else {
                 window.IMS_NEON_ACTIVE = false;
-                updateNeonSettingsInfo(false);
+                state.serverMode = 'local-browser';
+                updateNeonSettingsInfo(false, 'local-browser', []);
             }
         }
     } catch {
         window.IMS_NEON_ACTIVE = false;
-        updateNeonSettingsInfo(false);
+        state.serverMode = 'local-browser';
+        updateNeonSettingsInfo(false, 'local-browser', []);
+    }
+    const desktopBtn = document.getElementById('btn-desktop-server-mode');
+    if (desktopBtn && window.imsDesktop) {
+        desktopBtn.style.display = 'inline-flex';
     }
 }
 
-function updateNeonSettingsInfo(connected) {
-    if (!DOM.neonSyncDetails) return;
-    if (connected) {
-        DOM.neonSyncDetails.innerHTML = '☁️ <strong>Connected to Neon PostgreSQL Cloud.</strong> Every change made by Admin is automatically saved to your cloud database and synced across all browsers & devices.';
-    } else {
-        DOM.neonSyncDetails.innerHTML = '💻 <strong>Running in Local Browser Mode.</strong> Connect <code>DATABASE_URL</code> on Render or in <code>.env</code> to activate Neon PostgreSQL cloud sync.';
+function updateNeonSettingsInfo(connected, mode = 'local-browser', lanUrls = []) {
+    if (DOM.neonSyncDetails) {
+        if (connected && mode === 'neon-postgresql') {
+            DOM.neonSyncDetails.innerHTML = '☁️ <strong>Cloud Mode — Neon Relational PostgreSQL Active.</strong> Concurrent-safe per-record sync is active across all Windows PCs, browsers, and mobile scanners.';
+        } else if (connected && mode === 'local-server') {
+            DOM.neonSyncDetails.innerHTML = '🏢 <strong>Local Office Server Mode Active.</strong> Data is saved persistently on this host PC\'s local database. All office PCs & phones on the same Wi-Fi can connect using the LAN URL below.';
+        } else {
+            DOM.neonSyncDetails.innerHTML = '💻 <strong>Offline Browser Cache Mode.</strong> Start the Node server (<code>npm start</code>) for Local Office LAN Mode, or set <code>DATABASE_URL</code> for Neon Cloud Sync.';
+        }
     }
+
+    const lanBox = document.getElementById('lan-access-box');
+    const lanList = document.getElementById('lan-urls-list');
+    if (lanBox && lanList) {
+        if (connected && mode === 'local-server' && Array.isArray(lanUrls) && lanUrls.length > 0) {
+            lanBox.style.display = 'block';
+            lanList.innerHTML = lanUrls.map(u => `
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                    <span>${escapeHtml(u)}</span>
+                    <button type="button" class="btn btn-secondary btn-sm" style="padding:2px 8px; font-size:11px;" onclick="navigator.clipboard && navigator.clipboard.writeText('${escapeHtml(u)}').then(() => alert('Copied Office LAN URL: ${escapeHtml(u)}'))">Copy</button>
+                </div>
+            `).join('');
+        } else {
+            lanBox.style.display = 'none';
+        }
+    }
+}
+
+function getSyncedBadgeText() {
+    if (!window.IMS_NEON_ACTIVE) return 'OFFLINE MODE';
+    return state.serverMode === 'local-server' ? '🏢 LOCAL SERVER' : '☁️ CLOUD SYNCED';
 }
 
 async function checkActiveSession() {
     const savedRole = localStorage.getItem('ims_role');
     const savedToken = localStorage.getItem('ims_auth_token') || '';
+    let savedUser = null;
+    try { savedUser = JSON.parse(localStorage.getItem('ims_current_user') || 'null'); } catch {}
     state.authToken = savedToken;
 
     if (savedToken) {
@@ -362,25 +442,22 @@ async function checkActiveSession() {
             if (res.ok) {
                 const data = await res.json();
                 if (data && data.valid) {
-                    await loginUser(data.role);
+                    await loginUser(data.role, data.user || savedUser);
                     return;
                 }
             } else if (res.status === 401) {
-                // Token expired or invalid
                 clearSessionStorage();
                 showLoginScreen();
                 return;
             }
         } catch {
-            // Offline / static file mode fallback
-            if (savedRole === 'admin' || savedRole === 'staff') {
-                await loginUser(savedRole);
+            if (savedRole && savedRole !== 'guest') {
+                await loginUser(savedRole, savedUser);
                 return;
             }
         }
-    } else if (!window.IMS_NEON_ACTIVE && (savedRole === 'admin' || savedRole === 'staff')) {
-        // Offline local-only fallback when server is not running with Neon
-        await loginUser(savedRole);
+    } else if (!window.IMS_NEON_ACTIVE && savedRole && savedRole !== 'guest') {
+        await loginUser(savedRole, savedUser);
         return;
     }
 
@@ -388,6 +465,7 @@ async function checkActiveSession() {
 }
 
 function showLoginScreen() {
+    applyCompanyBranding();
     DOM.loginOverlay.style.display = 'flex';
     DOM.appWrapper.style.display = 'none';
 }
@@ -395,8 +473,11 @@ function showLoginScreen() {
 function clearSessionStorage() {
     state.role = 'guest';
     state.isAdmin = false;
+    state.canOperate = false;
+    state.currentUser = null;
     state.authToken = '';
     localStorage.removeItem('ims_role');
+    localStorage.removeItem('ims_current_user');
     localStorage.removeItem('ims_auth_token');
 }
 
@@ -424,7 +505,7 @@ async function handleLoginSubmit(e) {
             if (state.authToken) {
                 localStorage.setItem('ims_auth_token', state.authToken);
             }
-            await loginUser(result.role);
+            await loginUser(result.role, result.user);
             return;
         } else {
             showLoginError(result.message || 'Invalid username or password.');
@@ -435,9 +516,11 @@ async function handleLoginSubmit(e) {
         const adminPass = state.adminPassword || 'queenbee';
         const staffPass = state.staffPassword || 'ims';
         if (username === 'admin' && password === adminPass) {
-            await loginUser('admin');
+            await loginUser('admin', { username: 'admin', fullName: 'System Administrator', role: 'admin' });
+        } else if (username === 'storekeeper' && password === 'store') {
+            await loginUser('storekeeper', { username: 'storekeeper', fullName: 'Storage Operator', role: 'storekeeper' });
         } else if (username === 'staff' && password === staffPass) {
-            await loginUser('staff');
+            await loginUser('viewer', { username: 'staff', fullName: 'Office Staff', role: 'viewer' });
         } else {
             showLoginError('Invalid username or password.');
         }
@@ -449,21 +532,26 @@ async function handleLoginSubmit(e) {
     }
 }
 
-async function loginUser(role) {
-    state.role = role;
-    state.isAdmin = (role === 'admin');
-    localStorage.setItem('ims_role', role);
+async function loginUser(role, userObj = null) {
+    const normRole = (role === 'admin' || role === 'storekeeper') ? role : 'viewer';
+    state.role = normRole;
+    state.isAdmin = (normRole === 'admin');
+    state.canOperate = (normRole === 'admin' || normRole === 'storekeeper');
+    state.currentUser = userObj || { username: normRole, fullName: normRole === 'admin' ? 'Administrator' : (normRole === 'storekeeper' ? 'Storekeeper' : 'Viewer'), role: normRole };
+
+    localStorage.setItem('ims_role', normRole);
+    localStorage.setItem('ims_current_user', JSON.stringify(state.currentUser));
 
     DOM.loginOverlay.style.display = 'none';
     DOM.appWrapper.style.display = 'flex';
 
     const badge = DOM.roleDisplayBadge;
-    badge.textContent = `${role} view`;
-    badge.className = role === 'admin' ? 'role-badge' : 'role-badge role-staff';
+    const displayName = state.currentUser.fullName || state.currentUser.username || normRole;
+    badge.textContent = `${displayName} • ${normRole.toUpperCase()}`;
+    badge.className = normRole === 'admin' ? 'role-badge' : 'role-badge role-staff';
 
     applyPrivilegeRestrictions();
 
-    // ALWAYS pull live cloud data from Neon BEFORE checking local empty/seed state
     let loadedFromCloud = false;
     if (window.IMS_NEON_ACTIVE && state.authToken) {
         loadedFromCloud = await pullFromNeonCloud(false);
@@ -477,7 +565,11 @@ async function loginUser(role) {
             return;
         }
     }
+    applyCompanyBranding();
     renderAll();
+    if (state.isAdmin && window.IMS_NEON_ACTIVE) {
+        loadTeamUsers();
+    }
 }
 
 function logoutUser() {
@@ -489,33 +581,39 @@ function logoutUser() {
 }
 
 function applyPrivilegeRestrictions() {
+    document.body.classList.remove('role-admin', 'role-storekeeper', 'role-viewer', 'staff-mode');
+    document.body.classList.add(`role-${state.role}`);
+    if (!state.canOperate) document.body.classList.add('staff-mode');
+
     const adminElements = document.querySelectorAll('.admin-only');
     adminElements.forEach(el => {
-        if (state.isAdmin) {
-            el.classList.remove('staff-restricted');
-        } else {
-            el.classList.add('staff-restricted');
-        }
+        if (state.isAdmin) el.classList.remove('staff-restricted');
+        else el.classList.add('staff-restricted');
+    });
+
+    const operatorElements = document.querySelectorAll('.operator-only');
+    operatorElements.forEach(el => {
+        if (state.canOperate) el.classList.remove('staff-restricted');
+        else el.classList.add('staff-restricted');
     });
 
     const logsTabBtn = document.querySelector('.tab-btn[data-tab="logs-tab"]');
     const settingsTabBtn = document.querySelector('.tab-btn[data-tab="settings-tab"]');
-    if (!state.isAdmin) {
-        if (logsTabBtn) logsTabBtn.style.display = 'none';
-        if (settingsTabBtn) settingsTabBtn.style.display = 'none';
-        const activeTab = document.querySelector('.tab-btn.active');
-        if (activeTab && (activeTab.getAttribute('data-tab') === 'logs-tab' || activeTab.getAttribute('data-tab') === 'settings-tab')) {
+    if (logsTabBtn) logsTabBtn.style.display = state.canOperate ? 'flex' : 'none';
+    if (settingsTabBtn) settingsTabBtn.style.display = state.isAdmin ? 'flex' : 'none';
+
+    const activeTab = document.querySelector('.tab-btn.active');
+    if (activeTab) {
+        const activeId = activeTab.getAttribute('data-tab');
+        if ((activeId === 'settings-tab' && !state.isAdmin) || (activeId === 'logs-tab' && !state.canOperate)) {
             switchTab('dashboard-tab');
         }
-    } else {
-        if (logsTabBtn) logsTabBtn.style.display = 'flex';
-        if (settingsTabBtn) settingsTabBtn.style.display = 'flex';
     }
 
     if (window.IMS_NEON_ACTIVE) {
-        showSyncStatus('success', '☁️ NEON CLOUD SYNCED');
+        showSyncStatus('success', getSyncedBadgeText());
     } else {
-        showSyncStatus('disabled', 'LOCAL VIEW');
+        showSyncStatus('disabled', 'OFFLINE MODE');
     }
 }
 
@@ -896,6 +994,7 @@ function setupEventListeners() {
     }
 
     setupDispatchEventListeners();
+    setupStage3EventListeners();
 
     const kpiWorkCard = document.getElementById('kpi-card-workstations');
     if (kpiWorkCard) kpiWorkCard.addEventListener('click', () => navigateToFilteredInventory({}));
@@ -1040,6 +1139,8 @@ function saveStateLocally() {
         localStorage.setItem('ims_maintenance', JSON.stringify(state.maintenance));
         localStorage.setItem('ims_transactions', JSON.stringify(state.transactions));
         localStorage.setItem('ims_dispatches', JSON.stringify(state.dispatches || []));
+        localStorage.setItem('ims_bulk_stock', JSON.stringify(state.bulkStock || []));
+        localStorage.setItem('ims_company_settings', JSON.stringify(getCompanySettings()));
         localStorage.setItem('ims_categories', JSON.stringify(state.categories));
         localStorage.setItem('ims_departments', JSON.stringify(state.departments));
     } catch (err) {
@@ -1055,11 +1156,15 @@ function loadState() {
         state.maintenance = JSON.parse(localStorage.getItem('ims_maintenance')) || [];
         state.transactions = JSON.parse(localStorage.getItem('ims_transactions')) || [];
         state.dispatches = JSON.parse(localStorage.getItem('ims_dispatches')) || [];
+        state.bulkStock = JSON.parse(localStorage.getItem('ims_bulk_stock')) || [];
+        const savedBrand = JSON.parse(localStorage.getItem('ims_company_settings') || 'null');
+        if (savedBrand) state.companySettings = Object.assign({}, getCompanySettings(), savedBrand);
         state.categories = JSON.parse(localStorage.getItem('ims_categories')) || ['Laptop', 'Computer', 'Printer', 'UPS', 'Accessory', 'Monitor', 'Scanner'];
         state.departments = JSON.parse(localStorage.getItem('ims_departments')) || ['IT Consultant', 'Studio', 'Human Resources', 'Finance & Accounts', 'IT', 'Operations', 'Business Development', 'Outsourcing', 'CLAN'];
     } catch {
         state.assets = [];
         state.dispatches = [];
+        state.bulkStock = [];
     }
 
     state.adminPassword = localStorage.getItem('ims_admin_password') || 'queenbee';
@@ -1095,13 +1200,14 @@ function seedDemoData(notifyUser = true) {
 }
 
 function confirmResetDatabase() {
-    if (confirm('WARNING: Are you sure you want to wipe the IMS Asset database? This deletes all computers, laptops, parts, vendors, dispatches, and assignments!')) {
+    if (confirm('WARNING: Are you sure you want to wipe the Asset database? This deletes all computers, laptops, parts, vendors, dispatches, bulk stock, and assignments!')) {
         state.assets = [];
         state.vendors = [];
         state.employees = [];
         state.maintenance = [];
         state.transactions = [];
         state.dispatches = [];
+        state.bulkStock = [];
         saveState();
         renderAll();
         alert('Database wiped. Starting with an empty asset management console.');
@@ -1121,6 +1227,11 @@ function switchTab(tabId) {
         renderDashboardCharts();
     } else if (tabId === 'dispatch-tab') {
         renderDispatchTab();
+    } else if (tabId === 'bulk-stock-tab') {
+        renderBulkStockTab();
+    } else if (tabId === 'settings-tab' && state.isAdmin) {
+        populateBrandingForm();
+        if (window.IMS_NEON_ACTIVE) loadTeamUsers();
     }
 }
 
@@ -1139,6 +1250,7 @@ function renderAll() {
 
     renderInventoryTable();
     renderDispatchTab();
+    renderBulkStockTab();
     renderVendors();
     renderLogs();
     renderSettingsManagers();
@@ -1182,7 +1294,7 @@ function logTransaction(type, assetTag, assetName, details) {
         assetTag,
         assetName,
         details,
-        operator: `IT Admin (${state.role.toUpperCase()})`
+        operator: getCurrentOperatorLabel()
     };
     state.transactions.unshift(transaction);
     saveState();
@@ -1233,7 +1345,7 @@ function renderDashboardKPIs() {
     // Total Inventory Valuation (excluding Retired)
     const totalValuation = activeAssets.reduce((sum, a) => sum + (parseFloat(a.price) || 0), 0);
     if (DOM.kpiTotalValue) {
-        DOM.kpiTotalValue.textContent = '৳' + Math.round(totalValuation).toLocaleString('en-IN');
+        DOM.kpiTotalValue.textContent = formatCurrencyInt(totalValuation);
         DOM.kpiTotalValue.title = formatTaka(totalValuation);
     }
 
@@ -1241,7 +1353,7 @@ function renderDashboardKPIs() {
     const unpaidLogs = state.maintenance.filter(m => m.status === 'Unpaid');
     const unpaidTotal = unpaidLogs.reduce((sum, m) => sum + (parseFloat(m.cost) || 0), 0);
     if (DOM.kpiUnpaidCost) {
-        DOM.kpiUnpaidCost.textContent = '৳' + Math.round(unpaidTotal).toLocaleString('en-IN');
+        DOM.kpiUnpaidCost.textContent = formatCurrencyInt(unpaidTotal);
         DOM.kpiUnpaidCost.title = formatTaka(unpaidTotal);
     }
     if (DOM.kpiUnpaidCount) {
@@ -1249,10 +1361,11 @@ function renderDashboardKPIs() {
     }
 
     // Hero Strip Live Summary & Health Pills
+    const cs = getCompanySettings();
     if (DOM.dashLiveSummary) {
         const retiredCount = state.assets.filter(a => a.status === 'Retired').length;
         const retiredPart = retiredCount > 0 ? ` • ${retiredCount} retired` : '';
-        DOM.dashLiveSummary.textContent = `Integrated Marketing Services Ltd. • ${totalAssets} active assets across ${state.departments.length} departments${retiredPart}`;
+        DOM.dashLiveSummary.textContent = `${cs.companyName} • ${totalAssets} active assets across ${state.departments.length} departments${retiredPart}`;
     }
     if (DOM.pillAvailableText) {
         DOM.pillAvailableText.textContent = `${availableAssets} Ready in Stock`;
@@ -1260,6 +1373,17 @@ function renderDashboardKPIs() {
     if (DOM.pillDispatchedText) {
         const dispatchedCount = activeAssets.filter(a => a.status === 'Dispatched').length;
         DOM.pillDispatchedText.textContent = `${dispatchedCount} Out on Dispatch`;
+    }
+    const lowBulkPill = document.getElementById('pill-low-bulk-stock');
+    const lowBulkText = document.getElementById('pill-low-bulk-text');
+    if (lowBulkPill && lowBulkText) {
+        const lowCount = (state.bulkStock || []).filter(b => Number(b.availableQty) <= Number(b.minAlert || 0)).length;
+        if (lowCount > 0) {
+            lowBulkPill.style.display = 'inline-flex';
+            lowBulkText.textContent = `${lowCount} Low Bulk Stock`;
+        } else {
+            lowBulkPill.style.display = 'none';
+        }
     }
     if (DOM.pillWarrantyText && DOM.pillWarrantyAlerts) {
         let expiredCount = 0;
@@ -3760,23 +3884,28 @@ function showSyncStatus(status, text) {
 
 let neonSyncDebounce = null;
 function triggerNeonCloudSync(immediate = false, notifyUser = false) {
-    if (!window.IMS_NEON_ACTIVE || !state.isAdmin || !state.authToken || !neonCloudInitialSyncDone) return;
+    if (!window.IMS_NEON_ACTIVE || !state.canOperate || !state.authToken || !neonCloudInitialSyncDone) return;
 
     const doSync = () => {
-        showSyncStatus('syncing', 'Saving to Cloud...');
+        showSyncStatus('syncing', state.serverMode === 'local-server' ? 'Saving to Local Server...' : 'Saving to Cloud...');
+        const payload = {
+            assets: state.assets,
+            maintenance: state.maintenance,
+            transactions: state.transactions,
+            dispatches: state.dispatches || [],
+            bulkStock: state.bulkStock || []
+        };
+        if (state.isAdmin) {
+            payload.vendors = state.vendors;
+            payload.employees = state.employees;
+            payload.categories = state.categories;
+            payload.departments = state.departments;
+            payload.companySettings = getCompanySettings();
+        }
         fetch('/api/db/sync-all', {
             method: 'POST',
             headers: getAuthHeaders(),
-            body: JSON.stringify({
-                assets: state.assets,
-                vendors: state.vendors,
-                employees: state.employees,
-                maintenance: state.maintenance,
-                transactions: state.transactions,
-                dispatches: state.dispatches || [],
-                categories: state.categories,
-                departments: state.departments
-            })
+            body: JSON.stringify(payload)
         })
             .then(async res => {
                 if (res.status === 401) {
@@ -3785,16 +3914,16 @@ function triggerNeonCloudSync(immediate = false, notifyUser = false) {
                 }
                 const data = await res.json();
                 if (res.ok && data && data.success) {
-                    showSyncStatus('success', '☁️ NEON CLOUD SYNCED');
-                    if (notifyUser) alert('Database successfully saved to Neon PostgreSQL cloud!');
+                    showSyncStatus('success', getSyncedBadgeText());
+                    if (notifyUser) alert(data.message || 'Database successfully saved to server!');
                 } else {
                     throw new Error(data.error || 'Sync failed');
                 }
             })
             .catch(err => {
-                console.warn('[Neon Sync] Cloud sync failed:', err);
+                console.warn('[Server Sync] Sync failed:', err);
                 showSyncStatus('error', '⚠️ Sync Failed (Retry)');
-                if (notifyUser) alert('Cloud sync failed. Check your connection and click the red Sync badge to retry.');
+                if (notifyUser) alert('Server sync failed. Check your connection and click the red Sync badge to retry.');
             });
     };
 
@@ -3805,10 +3934,10 @@ function triggerNeonCloudSync(immediate = false, notifyUser = false) {
 
 async function pullFromNeonCloud(notifyUser = false) {
     if (!window.IMS_NEON_ACTIVE || !state.authToken) {
-        if (notifyUser) alert('Not connected to Neon Cloud database.');
+        if (notifyUser) alert('Not connected to a live Cloud or Local Server.');
         return false;
     }
-    showSyncStatus('syncing', 'Syncing from Cloud...');
+    showSyncStatus('syncing', state.serverMode === 'local-server' ? 'Refreshing Local Server...' : 'Syncing from Cloud...');
     try {
         const res = await fetch('/api/db/state', { headers: getAuthHeaders() });
         if (res.status === 401) {
@@ -3818,25 +3947,35 @@ async function pullFromNeonCloud(notifyUser = false) {
         }
         const stateData = await res.json();
         if (res.ok && stateData && stateData.success && stateData.data && Array.isArray(stateData.data.assets)) {
+            if (stateData.mode) state.serverMode = stateData.mode;
+            if (Array.isArray(stateData.lanUrls)) {
+                state.lanUrls = stateData.lanUrls;
+                updateNeonSettingsInfo(true, state.serverMode, state.lanUrls);
+            }
             state.assets = stateData.data.assets;
             if (Array.isArray(stateData.data.vendors)) state.vendors = stateData.data.vendors;
             if (Array.isArray(stateData.data.employees)) state.employees = stateData.data.employees;
             if (Array.isArray(stateData.data.maintenance)) state.maintenance = stateData.data.maintenance;
             if (Array.isArray(stateData.data.transactions)) state.transactions = stateData.data.transactions;
             if (Array.isArray(stateData.data.dispatches)) state.dispatches = stateData.data.dispatches;
-            if (Array.isArray(stateData.data.categories)) state.categories = stateData.data.categories;
-            if (Array.isArray(stateData.data.departments)) state.departments = stateData.data.departments;
+            if (Array.isArray(stateData.data.bulkStock)) state.bulkStock = stateData.data.bulkStock;
+            if (Array.isArray(stateData.data.categories) && stateData.data.categories.length > 0) state.categories = stateData.data.categories;
+            if (Array.isArray(stateData.data.departments) && stateData.data.departments.length > 0) state.departments = stateData.data.departments;
+            if (stateData.data.companySettings) {
+                state.companySettings = Object.assign({}, getCompanySettings(), stateData.data.companySettings);
+                applyCompanyBranding();
+            }
 
             saveStateLocally();
             renderAll();
-            showSyncStatus('success', '☁️ NEON CLOUD SYNCED');
-            if (notifyUser) alert(`Synced ${state.assets.length} assets & ${state.vendors.length} vendors from Neon Cloud!`);
+            showSyncStatus('success', getSyncedBadgeText());
+            if (notifyUser) alert(`Synced ${state.assets.length} assets, ${(state.bulkStock || []).length} bulk SKUs & ${state.vendors.length} vendors!`);
             return true;
         }
     } catch (e) {
-        console.warn('[Neon Pull] Failed:', e);
+        console.warn('[Server Pull] Failed:', e);
         showSyncStatus('warning', 'OFFLINE CACHE');
-        if (notifyUser) alert('Could not reach cloud server. Showing local cached data.');
+        if (notifyUser) alert('Could not reach server. Showing local cached data.');
     }
     return false;
 }
@@ -4172,9 +4311,9 @@ function renderDispatchManifest() {
     });
 }
 
-function handleConfirmDispatch(e) {
+async function handleConfirmDispatch(e) {
     e.preventDefault();
-    if (!state.isAdmin) return;
+    if (!state.canOperate) return;
     if (outboundScanCart.length === 0) {
         alert('Please scan or add at least one product before confirming dispatch.');
         return;
@@ -4186,59 +4325,92 @@ function handleConfirmDispatch(e) {
     const expectedReturn = document.getElementById('dispatch-return-date').value;
     const notes = document.getElementById('dispatch-notes').value.trim();
 
-    const todayCompact = new Date().toISOString().split('T')[0].replace(/-/g, '');
-    const seqNum = String((state.dispatches || []).length + 1).padStart(3, '0');
-    const challanNo = `DSP-${todayCompact}-${seqNum}`;
+    let challanNo = '';
+    let dispatchedCount = outboundScanCart.length;
 
-    const dispatchItems = [];
-    outboundScanCart.forEach(assetId => {
-        const asset = state.assets.find(a => a.id === assetId);
-        if (!asset) return;
-        dispatchItems.push({
-            assetId: asset.id,
-            tag: asset.tag,
-            name: asset.name,
-            serial: asset.serial || '',
-            category: asset.category || '',
-            previousStatus: asset.status,
-            returned: false,
-            returnedAt: null
+    // Concurrent-safe atomic server checkout when connected
+    if (window.IMS_NEON_ACTIVE && state.authToken) {
+        try {
+            const res = await fetch('/api/dispatch/checkout', {
+                method: 'POST',
+                headers: getAuthHeaders(),
+                body: JSON.stringify({ assetIds: outboundScanCart, eventName, handler, phone, expectedReturn, notes })
+            });
+            const result = await res.json();
+            if (!res.ok || !result.success) {
+                alert(result.error || 'Dispatch conflict or error. Refreshing latest state...');
+                await pullFromNeonCloud(false);
+                return;
+            }
+            if (!Array.isArray(state.dispatches)) state.dispatches = [];
+            state.dispatches.unshift(result.dispatch);
+            (result.updatedAssets || []).forEach(ua => {
+                const idx = state.assets.findIndex(a => a.id === ua.id);
+                if (idx >= 0) state.assets[idx] = ua;
+            });
+            if (result.transaction) state.transactions.unshift(result.transaction);
+            challanNo = result.dispatch.id;
+            dispatchedCount = result.dispatch.items.length;
+            saveStateLocally();
+        } catch (err) {
+            alert('Network error during atomic dispatch: ' + err.message);
+            return;
+        }
+    } else {
+        const todayCompact = new Date().toISOString().split('T')[0].replace(/-/g, '');
+        const seqNum = String((state.dispatches || []).length + 1).padStart(3, '0');
+        challanNo = `DSP-${todayCompact}-${seqNum}`;
+
+        const dispatchItems = [];
+        outboundScanCart.forEach(assetId => {
+            const asset = state.assets.find(a => a.id === assetId);
+            if (!asset) return;
+            dispatchItems.push({
+                assetId: asset.id,
+                tag: asset.tag,
+                name: asset.name,
+                serial: asset.serial || '',
+                category: asset.category || '',
+                previousStatus: asset.status,
+                returned: false,
+                returnedAt: null
+            });
+            asset.status = 'Dispatched';
+            asset.activeDispatchId = challanNo;
         });
-        asset.status = 'Dispatched';
-        asset.activeDispatchId = challanNo;
-    });
 
-    const newDispatch = {
-        id: challanNo,
-        createdAt: new Date().toISOString(),
-        eventName,
-        handler,
-        phone,
-        expectedReturn,
-        notes,
-        status: 'Out', // 'Out', 'Partial Return', 'Returned'
-        operator: `IT Admin (${state.role.toUpperCase()})`,
-        items: dispatchItems
-    };
+        const newDispatch = {
+            id: challanNo,
+            createdAt: new Date().toISOString(),
+            eventName,
+            handler,
+            phone,
+            expectedReturn,
+            notes,
+            status: 'Out',
+            operator: getCurrentOperatorLabel(),
+            items: dispatchItems
+        };
+        if (!Array.isArray(state.dispatches)) state.dispatches = [];
+        state.dispatches.unshift(newDispatch);
+        dispatchedCount = dispatchItems.length;
 
-    if (!Array.isArray(state.dispatches)) state.dispatches = [];
-    state.dispatches.unshift(newDispatch);
-
-    logTransaction(
-        'Status Change',
-        challanNo,
-        `${dispatchItems.length} Dispatched Item(s)`,
-        `Storage House Check-Out to "${eventName}" via ${handler}. Tags: ${dispatchItems.map(i => i.tag).join(', ')}`
-    );
+        logTransaction(
+            'Status Change',
+            challanNo,
+            `${dispatchItems.length} Dispatched Item(s)`,
+            `Storage House Check-Out to "${eventName}" via ${handler}. Tags: ${dispatchItems.map(i => i.tag).join(', ')}`
+        );
+        saveState();
+    }
 
     outboundScanCart = [];
     document.getElementById('dispatch-form').reset();
     stopAllCameraScanners();
-    saveState();
     renderAll();
 
-    setScanFeedback('dispatch-scan-feedback', `🚀 Dispatch ${challanNo} issued for ${dispatchItems.length} item(s)!`, 'ok');
-    if (confirm(`Dispatch Challan ${challanNo} confirmed (${dispatchItems.length} items marked Dispatched).\n\nWould you like to print the Gate Pass / Delivery Challan now?`)) {
+    setScanFeedback('dispatch-scan-feedback', `🚀 Dispatch ${challanNo} issued for ${dispatchedCount} item(s)!`, 'ok');
+    if (confirm(`Dispatch Challan ${challanNo} confirmed (${dispatchedCount} items marked Dispatched).\n\nWould you like to print the Gate Pass / Delivery Challan now?`)) {
         printDispatchChallan(challanNo);
     }
 }
@@ -4341,7 +4513,7 @@ window.openReturnScanModal = function(dispatchId) {
     openModal('return-scan-modal');
 
     const retInput = document.getElementById('return-scan-input');
-    if (retInput && state.isAdmin) setTimeout(() => retInput.focus(), 120);
+    if (retInput && state.canOperate) setTimeout(() => retInput.focus(), 120);
 };
 
 function renderReturnChecklist(dsp) {
@@ -4368,7 +4540,7 @@ function renderReturnChecklist(dsp) {
         }
     }
     if (markAllBtn) {
-        markAllBtn.style.display = (state.isAdmin && missingCount > 0) ? 'inline-flex' : 'none';
+        markAllBtn.style.display = (state.canOperate && missingCount > 0) ? 'inline-flex' : 'none';
     }
 
     if (!container) return;
@@ -4389,13 +4561,13 @@ function renderReturnChecklist(dsp) {
                     <strong style="font-size:13px; color:var(--text-primary);">${escapeHtml(item.name)}</strong>
                 </div>
                 <div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;">
-                    ${item.returned ? '✓ Returned at ' + escapeHtml(new Date(item.returnedAt).toLocaleString()) : '⚠️ Not yet scanned back into storage'}
+                    ${item.returned ? '✓ Returned at ' + escapeHtml(new Date(item.returnedAt).toLocaleString()) + (item.checkedInBy ? ' • ' + escapeHtml(item.checkedInBy) : '') : '⚠️ Not yet scanned back into storage'}
                 </div>
             </div>
             <div>
                 ${item.returned
                     ? '<span class="warranty-badge warranty-active">✓ Returned</span>'
-                    : (state.isAdmin
+                    : (state.canOperate
                         ? `<button type="button" class="btn btn-primary btn-sm" onclick="checkInSingleDispatchItem('${safeDspId}', '${safeTag}')">✓ Check In</button>`
                         : '<span class="warranty-badge warranty-expired">OUT</span>')}
             </div>
@@ -4427,58 +4599,119 @@ function handleReturnScanCode(rawCode) {
     checkInSingleDispatchItem(dsp.id, item.tag);
 }
 
-window.checkInSingleDispatchItem = function(dispatchId, assetTag) {
-    if (!state.isAdmin) return;
-    const dsp = (state.dispatches || []).find(d => d.id === dispatchId);
+window.checkInSingleDispatchItem = async function(dispatchId, assetTag) {
+    if (!state.canOperate) return;
+    let dsp = (state.dispatches || []).find(d => d.id === dispatchId);
     if (!dsp) return;
 
     const item = dsp.items.find(i => i.tag === assetTag);
     if (!item || item.returned) return;
 
-    item.returned = true;
-    item.returnedAt = new Date().toISOString();
+    if (window.IMS_NEON_ACTIVE && state.authToken) {
+        try {
+            const res = await fetch('/api/dispatch/checkin', {
+                method: 'POST',
+                headers: getAuthHeaders(),
+                body: JSON.stringify({ dispatchId, assetTags: [assetTag] })
+            });
+            const result = await res.json();
+            if (!res.ok || !result.success) {
+                playScanBeep(false);
+                setScanFeedback('return-scan-feedback', `⚠️ ${result.error || 'Check-in error'}`, 'err');
+                await pullFromNeonCloud(false);
+                dsp = (state.dispatches || []).find(d => d.id === dispatchId);
+                if (dsp) renderReturnChecklist(dsp);
+                return;
+            }
+            const dIdx = state.dispatches.findIndex(d => d.id === dispatchId);
+            if (dIdx >= 0) state.dispatches[dIdx] = result.dispatch;
+            dsp = result.dispatch;
+            (result.updatedAssets || []).forEach(ua => {
+                const aIdx = state.assets.findIndex(a => a.id === ua.id);
+                if (aIdx >= 0) state.assets[aIdx] = ua;
+            });
+            if (result.transaction) state.transactions.unshift(result.transaction);
+            saveStateLocally();
+        } catch (err) {
+            playScanBeep(false);
+            setScanFeedback('return-scan-feedback', `⚠️ Network error: ${err.message}`, 'err');
+            return;
+        }
+    } else {
+        item.returned = true;
+        item.returnedAt = new Date().toISOString();
+        item.checkedInBy = getCurrentOperatorLabel();
 
-    const asset = state.assets.find(a => a.id === item.assetId || a.tag === item.tag);
-    if (asset) {
-        asset.status = asset.assignedUser ? 'Assigned' : 'Available';
-        delete asset.activeDispatchId;
+        const asset = state.assets.find(a => a.id === item.assetId || a.tag === item.tag);
+        if (asset) {
+            asset.status = asset.assignedUser ? 'Assigned' : 'Available';
+            delete asset.activeDispatchId;
+        }
+        const rem = dsp.items.filter(i => !i.returned).length;
+        dsp.status = rem === 0 ? 'Returned' : 'Partial Return';
+        logTransaction('Return', item.tag, item.name, `Scanned back into storage from dispatch ${dsp.id} (${dsp.eventName}).`);
+        saveState();
     }
 
     const remaining = dsp.items.filter(i => !i.returned).length;
-    dsp.status = remaining === 0 ? 'Returned' : 'Partial Return';
-
     playScanBeep(true);
     setScanFeedback('return-scan-feedback', `✅ Checked In: ${item.tag} — ${item.name} (${remaining} remaining)`, 'ok');
-
-    logTransaction('Return', item.tag, item.name, `Scanned back into storage from dispatch ${dsp.id} (${dsp.eventName}).`);
-    saveState();
     renderAll();
     renderReturnChecklist(dsp);
 };
 
-function markAllDispatchItemsReturned(dispatchId) {
-    if (!state.isAdmin) return;
-    const dsp = (state.dispatches || []).find(d => d.id === dispatchId);
+async function markAllDispatchItemsReturned(dispatchId) {
+    if (!state.canOperate) return;
+    let dsp = (state.dispatches || []).find(d => d.id === dispatchId);
     if (!dsp) return;
     const missing = dsp.items.filter(i => !i.returned);
     if (missing.length === 0) return;
 
     if (!confirm(`Confirm all ${missing.length} remaining item(s) have safely returned to storage?`)) return;
 
-    const now = new Date().toISOString();
-    missing.forEach(item => {
-        item.returned = true;
-        item.returnedAt = now;
-        const asset = state.assets.find(a => a.id === item.assetId || a.tag === item.tag);
-        if (asset) {
-            asset.status = asset.assignedUser ? 'Assigned' : 'Available';
-            delete asset.activeDispatchId;
+    if (window.IMS_NEON_ACTIVE && state.authToken) {
+        try {
+            const res = await fetch('/api/dispatch/checkin', {
+                method: 'POST',
+                headers: getAuthHeaders(),
+                body: JSON.stringify({ dispatchId, markAll: true })
+            });
+            const result = await res.json();
+            if (!res.ok || !result.success) {
+                alert(result.error || 'Failed to mark all returned.');
+                return;
+            }
+            const dIdx = state.dispatches.findIndex(d => d.id === dispatchId);
+            if (dIdx >= 0) state.dispatches[dIdx] = result.dispatch;
+            dsp = result.dispatch;
+            (result.updatedAssets || []).forEach(ua => {
+                const aIdx = state.assets.findIndex(a => a.id === ua.id);
+                if (aIdx >= 0) state.assets[aIdx] = ua;
+            });
+            if (result.transaction) state.transactions.unshift(result.transaction);
+            saveStateLocally();
+        } catch (err) {
+            alert('Network error: ' + err.message);
+            return;
         }
-    });
-    dsp.status = 'Returned';
+    } else {
+        const now = new Date().toISOString();
+        missing.forEach(item => {
+            item.returned = true;
+            item.returnedAt = now;
+            item.checkedInBy = getCurrentOperatorLabel();
+            const asset = state.assets.find(a => a.id === item.assetId || a.tag === item.tag);
+            if (asset) {
+                asset.status = asset.assignedUser ? 'Assigned' : 'Available';
+                delete asset.activeDispatchId;
+            }
+        });
+        dsp.status = 'Returned';
+        logTransaction('Return', dsp.id, `${missing.length} Returned Item(s)`, `All items from dispatch "${dsp.eventName}" checked back into storage.`);
+        saveState();
+    }
+
     playScanBeep(true);
-    logTransaction('Return', dsp.id, `${missing.length} Returned Item(s)`, `All items from dispatch "${dsp.eventName}" checked back into storage.`);
-    saveState();
     renderAll();
     renderReturnChecklist(dsp);
 }
@@ -4488,6 +4721,7 @@ window.printDispatchChallan = function(dispatchId) {
     const dsp = (state.dispatches || []).find(d => d.id === dispatchId);
     if (!dsp) return;
 
+    const cs = getCompanySettings();
     const logoSrc = localStorage.getItem('ims_custom_logo') || `${window.location.origin}/image/IMS-Logo-C.png`;
     const dateStr = new Date(dsp.createdAt).toLocaleString();
     const rowsHtml = dsp.items.map((item, idx) => `
@@ -4532,8 +4766,8 @@ window.printDispatchChallan = function(dispatchId) {
         <div class="brand">
             <img src="${logoSrc}" alt="IMS Logo" onerror="this.style.display='none'">
             <div>
-                <h1>Integrated Marketing Services Ltd.</h1>
-                <p>Storage House Delivery Challan &amp; Equipment Gate Pass</p>
+                <h1>${escapeHtml(cs.companyName)}</h1>
+                <p>Storage House Delivery Challan &amp; Equipment Gate Pass${cs.address ? ' • ' + escapeHtml(cs.address) : ''}${cs.phone ? ' • ' + escapeHtml(cs.phone) : ''}</p>
             </div>
         </div>
         <div class="meta">
@@ -4600,17 +4834,20 @@ function generateQRCodeImgTag(text) {
 
 window.printQRLabels = function(assetsList) {
     if (!assetsList || assetsList.length === 0) return;
+    const cs = getCompanySettings();
+    const shortBrand = (cs.shortName || 'IMS').toUpperCase();
 
     const labelsHtml = assetsList.map(asset => {
-        const svg = generateQRCodeImgTag(asset.tag || asset.id);
+        const codeVal = asset.tag || asset.sku || asset.id;
+        const svg = generateQRCodeImgTag(codeVal);
         return `
             <div class="qr-sticker">
                 <div class="qr-code-box">${svg}</div>
                 <div class="qr-info">
-                    <div class="qr-company">IMS ASSET TAG</div>
-                    <div class="qr-tag">${escapeHtml(asset.tag)}</div>
+                    <div class="qr-company">${escapeHtml(shortBrand)} ASSET TAG</div>
+                    <div class="qr-tag">${escapeHtml(codeVal)}</div>
                     <div class="qr-name">${escapeHtml(asset.name)}</div>
-                    <div class="qr-meta">${escapeHtml(asset.category || '')}${asset.serial ? ' • ' + escapeHtml(asset.serial) : ''}</div>
+                    <div class="qr-meta">${escapeHtml(asset.category || '')}${asset.serial ? ' • ' + escapeHtml(asset.serial) : (asset.location ? ' • ' + escapeHtml(asset.location) : '')}</div>
                 </div>
             </div>
         `;
@@ -4679,3 +4916,647 @@ window.printQRLabels = function(assetsList) {
         alert('Popup blocked! Please allow popups for this site to print QR labels.');
     }
 };
+
+
+// =========================================================================
+// STAGE 3: WHITE-LABEL BRANDING, MULTI-USER RBAC & BULK QUANTITY STOCK
+// =========================================================================
+
+// ================= 1. WHITE-LABEL COMPANY BRANDING =================
+function applyCompanyBranding() {
+    const cs = getCompanySettings();
+    const shortName = cs.shortName || 'IMS';
+    const companyName = cs.companyName || 'Integrated Marketing Services Ltd.';
+    const subtitle = cs.subtitle || 'IT Asset & Storage Inventory';
+
+    document.title = `${shortName} — ${subtitle}`;
+
+    const loginTitle = document.getElementById('login-brand-title');
+    const loginComp = document.getElementById('login-company-name');
+    const headerTitle = document.getElementById('header-brand-title');
+    const headerComp = document.getElementById('header-company-name');
+    const footerEl = document.getElementById('footer-company-text');
+
+    if (loginTitle) loginTitle.textContent = `${shortName} Asset Manager`;
+    if (loginComp) loginComp.textContent = companyName;
+    if (headerTitle) headerTitle.textContent = `${shortName} Asset Manager`;
+    if (headerComp) headerComp.textContent = companyName;
+    if (footerEl) footerEl.textContent = `${shortName} ${subtitle} © ${new Date().getFullYear()} • ${companyName}`;
+}
+
+function populateBrandingForm() {
+    const cs = getCompanySettings();
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+    setVal('brand-company-name', cs.companyName);
+    setVal('brand-short-name', cs.shortName);
+    setVal('brand-subtitle', cs.subtitle);
+    setVal('brand-address', cs.address);
+    setVal('brand-phone', cs.phone);
+
+    const curSel = document.getElementById('brand-currency');
+    if (curSel) {
+        const pair = `${cs.currencySymbol || '৳'}|${cs.currencyLocale || 'en-IN'}`;
+        if ([...curSel.options].some(o => o.value === pair)) {
+            curSel.value = pair;
+        }
+    }
+}
+
+async function handleBrandingSubmit(e) {
+    e.preventDefault();
+    if (!state.isAdmin) return;
+
+    const curRaw = (document.getElementById('brand-currency')?.value || '৳|en-IN').split('|');
+    const updated = {
+        companyName: (document.getElementById('brand-company-name')?.value || '').trim() || 'Integrated Marketing Services Ltd.',
+        shortName: (document.getElementById('brand-short-name')?.value || '').trim() || 'IMS',
+        subtitle: (document.getElementById('brand-subtitle')?.value || '').trim() || 'IT Asset & Storage Inventory',
+        currencySymbol: curRaw[0] || '৳',
+        currencyLocale: curRaw[1] || 'en-IN',
+        address: (document.getElementById('brand-address')?.value || '').trim(),
+        phone: (document.getElementById('brand-phone')?.value || '').trim()
+    };
+
+    state.companySettings = Object.assign({}, getCompanySettings(), updated);
+    applyCompanyBranding();
+    saveStateLocally();
+    renderAll();
+
+    if (window.IMS_NEON_ACTIVE && state.authToken) {
+        try {
+            const res = await fetch('/api/settings/company', {
+                method: 'POST',
+                headers: getAuthHeaders(),
+                body: JSON.stringify(state.companySettings)
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) throw new Error(data.error || 'Failed to save branding');
+            alert('✅ White-Label Company Branding saved to server!');
+            return;
+        } catch (err) {
+            alert('Saved locally, but server sync failed: ' + err.message);
+            return;
+        }
+    }
+    alert('✅ White-Label Company Branding updated!');
+}
+
+// ================= 2. MULTI-USER ACCOUNTS & ROLES (ADMIN) =================
+let cachedTeamUsers = [];
+
+async function loadTeamUsers() {
+    const container = document.getElementById('users-list-container');
+    if (!container) return;
+    if (!window.IMS_NEON_ACTIVE || !state.authToken) {
+        container.innerHTML = `<div style="font-size:12px; color:var(--text-muted); text-align:center; padding:12px;">Connect to Cloud or Local Office Server to manage multi-user accounts.</div>`;
+        return;
+    }
+    try {
+        const res = await fetch('/api/users', { headers: getAuthHeaders() });
+        const data = await res.json();
+        if (res.ok && data.success && Array.isArray(data.users)) {
+            cachedTeamUsers = data.users;
+            renderTeamUsers();
+        }
+    } catch (e) {
+        container.innerHTML = `<div style="font-size:12px; color:var(--color-danger); text-align:center; padding:12px;">Could not load users: ${escapeHtml(e.message)}</div>`;
+    }
+}
+
+function renderTeamUsers() {
+    const container = document.getElementById('users-list-container');
+    if (!container) return;
+    if (cachedTeamUsers.length === 0) {
+        container.innerHTML = `<div style="font-size:12px; color:var(--text-muted); text-align:center; padding:12px;">No user accounts found.</div>`;
+        return;
+    }
+    container.innerHTML = '';
+    cachedTeamUsers.forEach(u => {
+        const row = document.createElement('div');
+        row.className = 'user-account-row';
+        const roleCls = u.role === 'admin' ? 'role-pill-admin' : (u.role === 'storekeeper' ? 'role-pill-storekeeper' : 'role-pill-viewer');
+        const safeId = escapeHtml(u.id);
+        const safeName = escapeHtml(u.fullName);
+        const safeUser = escapeHtml(u.username);
+        const isSelf = state.currentUser && state.currentUser.id === u.id;
+
+        row.innerHTML = `
+            <div style="min-width: 0;">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <strong style="font-size:13px; color:var(--text-primary);">${safeName}</strong>
+                    <span style="font-size:11.5px; color:var(--text-muted); font-family:monospace;">@${safeUser}</span>
+                    <span class="role-pill ${roleCls}">${escapeHtml(u.role)}</span>
+                    ${!u.active ? '<span class="warranty-badge warranty-expired">Disabled</span>' : ''}
+                    ${isSelf ? '<span style="font-size:10.5px; color:var(--color-success); font-weight:600;">(You)</span>' : ''}
+                </div>
+            </div>
+            <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
+                <select class="select-filter" style="padding:3px 6px; font-size:11px; height:auto;" onchange="changeTeamUserRole('${safeId}', this.value)" ${isSelf ? 'disabled' : ''}>
+                    <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option>
+                    <option value="storekeeper" ${u.role === 'storekeeper' ? 'selected' : ''}>Storekeeper</option>
+                    <option value="viewer" ${u.role === 'viewer' ? 'selected' : ''}>Viewer</option>
+                </select>
+                <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 7px; font-size:11px;" onclick="resetTeamUserPassword('${safeId}', '${safeUser}')" title="Reset Password">🔑</button>
+                ${!isSelf ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 7px; font-size:11px;" onclick="toggleTeamUserActive('${safeId}', ${!u.active})">${u.active ? 'Disable' : 'Enable'}</button>` : ''}
+                ${!isSelf ? `<button type="button" class="btn btn-danger btn-sm" style="padding:3px 7px; font-size:11px;" onclick="deleteTeamUser('${safeId}', '${safeUser}')">✕</button>` : ''}
+            </div>
+        `;
+        container.appendChild(row);
+    });
+}
+
+async function handleCreateUser(e) {
+    e.preventDefault();
+    if (!state.isAdmin) return;
+    if (!window.IMS_NEON_ACTIVE || !state.authToken) {
+        alert('Connect to Cloud or Local Office Server to create user accounts.');
+        return;
+    }
+
+    const fullName = document.getElementById('new-user-fullname').value.trim();
+    const username = document.getElementById('new-user-username').value.trim().toLowerCase();
+    const password = document.getElementById('new-user-password').value;
+    const role = document.getElementById('new-user-role').value;
+
+    try {
+        const res = await fetch('/api/users', {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ fullName, username, password, role })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            alert(data.error || 'Failed to create user.');
+            return;
+        }
+        document.getElementById('create-user-form').reset();
+        await loadTeamUsers();
+        alert(`✅ User "${fullName}" (@${username}) created as ${role.toUpperCase()}!`);
+    } catch (err) {
+        alert('Error creating user: ' + err.message);
+    }
+}
+
+window.changeTeamUserRole = async function(id, newRole) {
+    if (!state.isAdmin) return;
+    try {
+        const res = await fetch(`/api/users/${encodeURIComponent(id)}`, {
+            method: 'PUT',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ role: newRole })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            alert(data.error || 'Could not update role.');
+        }
+        await loadTeamUsers();
+    } catch (err) {
+        alert('Error updating role: ' + err.message);
+    }
+};
+
+window.toggleTeamUserActive = async function(id, nextActive) {
+    if (!state.isAdmin) return;
+    try {
+        const res = await fetch(`/api/users/${encodeURIComponent(id)}`, {
+            method: 'PUT',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ active: nextActive })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) alert(data.error || 'Could not update status.');
+        await loadTeamUsers();
+    } catch (err) {
+        alert('Error updating user: ' + err.message);
+    }
+};
+
+window.resetTeamUserPassword = async function(id, username) {
+    if (!state.isAdmin) return;
+    const nextPwd = prompt(`Enter new password for @${username} (minimum 4 characters):`);
+    if (nextPwd === null) return;
+    if (nextPwd.trim().length < 4) {
+        alert('Password must be at least 4 characters long.');
+        return;
+    }
+    try {
+        const res = await fetch(`/api/users/${encodeURIComponent(id)}`, {
+            method: 'PUT',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ password: nextPwd.trim() })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            alert(data.error || 'Password reset failed.');
+            return;
+        }
+        alert(`✅ Password reset for @${username}.`);
+    } catch (err) {
+        alert('Error resetting password: ' + err.message);
+    }
+};
+
+window.deleteTeamUser = async function(id, username) {
+    if (!state.isAdmin) return;
+    if (!confirm(`Permanently delete user account @${username}?`)) return;
+    try {
+        const res = await fetch(`/api/users/${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+            headers: getAuthHeaders()
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            alert(data.error || 'Could not delete user.');
+            return;
+        }
+        await loadTeamUsers();
+    } catch (err) {
+        alert('Error deleting user: ' + err.message);
+    }
+};
+
+// ================= 3. BULK / QUANTITY CONSUMABLE STOCK ENGINE =================
+function generateNextBulkSku() {
+    let highest = 0;
+    (state.bulkStock || []).forEach(b => {
+        const m = String(b.sku || '').toUpperCase().match(/^BLK-(\d+)$/);
+        if (m) {
+            const n = parseInt(m[1], 10);
+            if (n > highest) highest = n;
+        }
+    });
+    return `BLK-${String(highest + 1).padStart(3, '0')}`;
+}
+
+function getFilteredBulkItems() {
+    const q = (document.getElementById('bulk-search-input')?.value || '').trim().toLowerCase();
+    const statusFilter = document.getElementById('bulk-filter-status')?.value || 'all';
+    const items = Array.isArray(state.bulkStock) ? state.bulkStock : [];
+
+    return items.filter(item => {
+        if (q) {
+            const hay = `${item.sku || ''} ${item.name || ''} ${item.category || ''} ${item.location || ''} ${item.notes || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        if (statusFilter === 'low' && Number(item.availableQty) > Number(item.minAlert || 0)) return false;
+        if (statusFilter === 'out' && Number(item.outQty || 0) <= 0) return false;
+        return true;
+    });
+}
+
+function renderBulkStockTab() {
+    const tbody = document.getElementById('bulk-stock-tbody');
+    const emptyState = document.getElementById('bulk-empty-state');
+    if (!tbody) return;
+
+    const allItems = Array.isArray(state.bulkStock) ? state.bulkStock : [];
+    const totalAvail = allItems.reduce((s, i) => s + (Number(i.availableQty) || 0), 0);
+    const totalOut = allItems.reduce((s, i) => s + (Number(i.outQty) || 0), 0);
+    const lowCount = allItems.filter(i => Number(i.availableQty) <= Number(i.minAlert || 0)).length;
+
+    const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+    setT('bulk-kpi-skus', allItems.length);
+    setT('bulk-kpi-available', totalAvail.toLocaleString());
+    setT('bulk-kpi-out', totalOut.toLocaleString());
+    setT('bulk-kpi-low', lowCount);
+
+    const filtered = getFilteredBulkItems();
+    tbody.innerHTML = '';
+
+    if (filtered.length === 0) {
+        if (emptyState) emptyState.style.display = 'block';
+        return;
+    }
+    if (emptyState) emptyState.style.display = 'none';
+
+    filtered.forEach(item => {
+        const isLow = Number(item.availableQty) <= Number(item.minAlert || 0);
+        const safeId = escapeHtml(item.id);
+        const unit = escapeHtml(item.unit || 'pcs');
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td><span class="asset-tag-pill">${escapeHtml(item.sku)}</span></td>
+            <td>
+                <div style="font-weight: 600; color: var(--text-primary);">${escapeHtml(item.name)}</div>
+                <div style="font-size: 11.5px; color: var(--text-secondary);">${escapeHtml(item.category || 'General')}${item.unitCost > 0 ? ' • ' + formatTaka(item.unitCost) + '/' + unit : ''}</div>
+            </td>
+            <td style="font-size: 12.5px; color: var(--text-secondary);">${escapeHtml(item.location || 'Storage Room')}</td>
+            <td><strong style="color: ${isLow ? 'var(--color-danger)' : 'var(--color-success)'}; font-size: 14px;">${Number(item.availableQty)}</strong> <small style="color:var(--text-muted);">${unit}</small></td>
+            <td><strong style="color: ${Number(item.outQty) > 0 ? '#0284c7' : 'var(--text-muted)'};">${Number(item.outQty || 0)}</strong> <small style="color:var(--text-muted);">${unit}</small></td>
+            <td><strong>${Number(item.totalQty)}</strong> <small style="color:var(--text-muted);">${unit}</small></td>
+            <td>
+                ${isLow
+                    ? `<span class="warranty-badge warranty-expired">Low (≤${Number(item.minAlert || 0)})</span>`
+                    : `<span class="warranty-badge warranty-active">In Stock</span>`}
+            </td>
+            <td style="text-align: right;">
+                <div class="bulk-action-cluster">
+                    ${state.canOperate ? `
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="openBulkAdjustModal('${safeId}', 'in')" title="Add incoming stock">+ In</button>
+                        <button type="button" class="btn btn-primary btn-sm" onclick="openBulkAdjustModal('${safeId}', 'out')" title="Issue to event/staff">📤 Out</button>
+                        ${Number(item.outQty) > 0 ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openBulkAdjustModal('${safeId}', 'return')" title="Return back to storage">📥 Return</button>` : ''}
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="openBulkItemModal('${safeId}')" title="Edit item">✏️</button>
+                    ` : ''}
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="printSingleBulkQR('${safeId}')" title="Print Bin QR Sticker">🏷️</button>
+                    ${state.isAdmin ? `<button type="button" class="btn btn-danger btn-sm" onclick="deleteBulkItem('${safeId}')" title="Delete bulk item">✕</button>` : ''}
+                </div>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+window.openBulkItemModal = function(itemId = null) {
+    if (!state.canOperate) return;
+    const form = document.getElementById('bulk-item-form');
+    if (form) form.reset();
+
+    const idField = document.getElementById('bulk-form-id');
+    const titleEl = document.getElementById('bulk-item-modal-title');
+    const qtyField = document.getElementById('bulk-qty');
+
+    if (itemId) {
+        const item = (state.bulkStock || []).find(b => b.id === itemId);
+        if (!item) return;
+        idField.value = item.id;
+        titleEl.textContent = `Edit Bulk Item — ${item.sku}`;
+        document.getElementById('bulk-sku').value = item.sku || '';
+        document.getElementById('bulk-category').value = item.category || '';
+        document.getElementById('bulk-name').value = item.name || '';
+        document.getElementById('bulk-unit').value = item.unit || 'pcs';
+        document.getElementById('bulk-location').value = item.location || '';
+        qtyField.value = item.totalQty || 0;
+        document.getElementById('bulk-min-alert').value = item.minAlert || 5;
+        document.getElementById('bulk-unit-cost').value = item.unitCost || 0;
+        document.getElementById('bulk-notes').value = item.notes || '';
+    } else {
+        idField.value = '';
+        titleEl.textContent = 'Add Bulk / Quantity Stock Item';
+        document.getElementById('bulk-sku').value = generateNextBulkSku();
+        document.getElementById('bulk-unit').value = 'pcs';
+        qtyField.value = 10;
+        document.getElementById('bulk-min-alert').value = 5;
+    }
+    openModal('bulk-item-modal');
+};
+
+async function handleBulkItemSubmit(e) {
+    e.preventDefault();
+    if (!state.canOperate) return;
+    if (!Array.isArray(state.bulkStock)) state.bulkStock = [];
+
+    const editId = document.getElementById('bulk-form-id').value;
+    const sku = document.getElementById('bulk-sku').value.trim().toUpperCase();
+    const name = document.getElementById('bulk-name').value.trim();
+    const category = document.getElementById('bulk-category').value.trim();
+    const unit = document.getElementById('bulk-unit').value;
+    const location = document.getElementById('bulk-location').value.trim();
+    const totalQty = Math.max(0, parseInt(document.getElementById('bulk-qty').value, 10) || 0);
+    const minAlert = Math.max(0, parseInt(document.getElementById('bulk-min-alert').value, 10) || 0);
+    const unitCost = Math.max(0, parseFloat(document.getElementById('bulk-unit-cost').value) || 0);
+    const notes = document.getElementById('bulk-notes').value.trim();
+
+    let record;
+    if (editId) {
+        record = state.bulkStock.find(b => b.id === editId);
+        if (!record) return;
+        const outQty = Math.min(Number(record.outQty || 0), totalQty);
+        Object.assign(record, {
+            sku, name, category, unit, location,
+            totalQty,
+            outQty,
+            availableQty: Math.max(0, totalQty - outQty),
+            minAlert, unitCost, notes,
+            updatedAt: new Date().toISOString()
+        });
+    } else {
+        if (state.bulkStock.some(b => (b.sku || '').toUpperCase() === sku)) {
+            alert(`Bulk SKU "${sku}" already exists.`);
+            return;
+        }
+        record = {
+            id: 'BLK-' + Date.now(),
+            sku, name, category, unit, location,
+            totalQty,
+            availableQty: totalQty,
+            outQty: 0,
+            minAlert, unitCost, notes,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+        };
+        state.bulkStock.unshift(record);
+        logTransaction('Bulk Stock', sku, `${name} (${totalQty} ${unit})`, `Registered new bulk quantity item at ${location || 'Storage'}.`);
+    }
+
+    if (window.IMS_NEON_ACTIVE && state.authToken) {
+        try {
+            await fetch('/api/records/bulkStock/upsert', {
+                method: 'POST',
+                headers: getAuthHeaders(),
+                body: JSON.stringify(record)
+            });
+        } catch (err) {
+            console.warn('[Bulk Upsert] Falling back to sync:', err);
+        }
+    }
+
+    closeModal('bulk-item-modal');
+    saveState();
+    renderAll();
+}
+
+window.openBulkAdjustModal = function(itemId, action) {
+    if (!state.canOperate) return;
+    const item = (state.bulkStock || []).find(b => b.id === itemId);
+    if (!item) return;
+
+    const titles = {
+        in: `➕ Stock In — ${item.sku}`,
+        out: `📤 Issue Out from Storage — ${item.sku}`,
+        return: `📥 Return to Storage — ${item.sku}`,
+        damaged: `⚠️ Write-Off / Consumed — ${item.sku}`
+    };
+
+    document.getElementById('bulk-adjust-form').reset();
+    document.getElementById('bulk-adjust-id').value = item.id;
+    document.getElementById('bulk-adjust-action').value = action;
+    document.getElementById('bulk-adjust-title').textContent = titles[action] || 'Adjust Stock';
+    document.getElementById('bulk-adjust-summary').innerHTML =
+        `<strong>${escapeHtml(item.name)}</strong> • Available: <strong>${item.availableQty} ${escapeHtml(item.unit || 'pcs')}</strong> • Out: <strong>${item.outQty || 0}</strong>`;
+
+    const qtyInput = document.getElementById('bulk-adjust-qty');
+    qtyInput.value = 1;
+    if (action === 'out') qtyInput.max = item.availableQty;
+    else if (action === 'return') qtyInput.max = item.outQty || item.totalQty;
+    else qtyInput.removeAttribute('max');
+
+    openModal('bulk-adjust-modal');
+    setTimeout(() => qtyInput.focus(), 100);
+};
+
+async function handleBulkAdjustSubmit(e) {
+    e.preventDefault();
+    if (!state.canOperate) return;
+
+    const id = document.getElementById('bulk-adjust-id').value;
+    const action = document.getElementById('bulk-adjust-action').value;
+    const quantity = parseInt(document.getElementById('bulk-adjust-qty').value, 10);
+    const eventName = document.getElementById('bulk-adjust-event').value.trim();
+    const handler = document.getElementById('bulk-adjust-handler').value.trim();
+    const notes = document.getElementById('bulk-adjust-notes').value.trim();
+
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+        alert('Please enter a valid positive quantity.');
+        return;
+    }
+
+    if (window.IMS_NEON_ACTIVE && state.authToken) {
+        try {
+            const res = await fetch('/api/bulk/adjust', {
+                method: 'POST',
+                headers: getAuthHeaders(),
+                body: JSON.stringify({ id, action, quantity, eventName, handler, notes })
+            });
+            const result = await res.json();
+            if (!res.ok || !result.success) {
+                alert(result.error || 'Could not update bulk stock.');
+                return;
+            }
+            const idx = state.bulkStock.findIndex(b => b.id === id);
+            if (idx >= 0) state.bulkStock[idx] = result.item;
+            if (result.transaction) state.transactions.unshift(result.transaction);
+            saveStateLocally();
+        } catch (err) {
+            alert('Network error adjusting stock: ' + err.message);
+            return;
+        }
+    } else {
+        const item = (state.bulkStock || []).find(b => b.id === id);
+        if (!item) return;
+        if (action === 'in') {
+            item.totalQty = (Number(item.totalQty) || 0) + quantity;
+            item.availableQty = (Number(item.availableQty) || 0) + quantity;
+        } else if (action === 'out') {
+            if (quantity > Number(item.availableQty)) {
+                alert(`Only ${item.availableQty} available in storage.`);
+                return;
+            }
+            item.availableQty -= quantity;
+            item.outQty = (Number(item.outQty) || 0) + quantity;
+        } else if (action === 'return') {
+            const ret = Math.min(quantity, Number(item.outQty) || quantity);
+            item.outQty = Math.max(0, (Number(item.outQty) || 0) - ret);
+            item.availableQty = Math.min(item.totalQty, (Number(item.availableQty) || 0) + ret);
+        }
+        logTransaction(action === 'return' ? 'Return' : 'Bulk Stock', item.sku, `${item.name} (${quantity} ${item.unit || 'pcs'})`, `${action.toUpperCase()} ${quantity}${eventName ? ' • ' + eventName : ''}${handler ? ' • ' + handler : ''}`);
+        saveState();
+    }
+
+    playScanBeep(true);
+    closeModal('bulk-adjust-modal');
+    renderAll();
+}
+
+window.deleteBulkItem = async function(itemId) {
+    if (!state.isAdmin) return;
+    const item = (state.bulkStock || []).find(b => b.id === itemId);
+    if (!item) return;
+    if (!confirm(`Delete bulk item ${item.sku} (${item.name})?`)) return;
+
+    state.bulkStock = state.bulkStock.filter(b => b.id !== itemId);
+    if (window.IMS_NEON_ACTIVE && state.authToken) {
+        try {
+            await fetch(`/api/records/bulkStock/${encodeURIComponent(itemId)}`, {
+                method: 'DELETE',
+                headers: getAuthHeaders()
+            });
+        } catch {}
+    }
+    saveState();
+    renderAll();
+};
+
+window.printSingleBulkQR = function(itemId) {
+    const item = (state.bulkStock || []).find(b => b.id === itemId);
+    if (item) printQRLabels([item]);
+};
+
+function exportBulkStockToCSV() {
+    const list = getFilteredBulkItems();
+    if (list.length === 0) {
+        alert('No bulk stock items to export.');
+        return;
+    }
+    const headers = ['SKU', 'Item Name', 'Category', 'Unit', 'Bin/Rack', 'Available Qty', 'Out Qty', 'Total Qty', 'Min Alert', 'Unit Cost', 'Notes'];
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [headers.join(',')];
+    list.forEach(i => {
+        rows.push([
+            esc(i.sku), esc(i.name), esc(i.category), esc(i.unit), esc(i.location),
+            i.availableQty, i.outQty || 0, i.totalQty, i.minAlert || 0, i.unitCost || 0, esc(i.notes)
+        ].join(','));
+    });
+    const blob = new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bulk_stock_${new Date().toISOString().split('T')[0]}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}
+
+// ================= STAGE 3 EVENT WIRING =================
+function setupStage3EventListeners() {
+    const brandForm = document.getElementById('company-branding-form');
+    if (brandForm) brandForm.addEventListener('submit', handleBrandingSubmit);
+
+    const createUserForm = document.getElementById('create-user-form');
+    if (createUserForm) createUserForm.addEventListener('submit', handleCreateUser);
+
+    const bulkAddBtn = document.getElementById('btn-add-bulk-item');
+    if (bulkAddBtn) bulkAddBtn.addEventListener('click', () => openBulkItemModal());
+
+    const bulkForm = document.getElementById('bulk-item-form');
+    if (bulkForm) bulkForm.addEventListener('submit', handleBulkItemSubmit);
+
+    const bulkAdjForm = document.getElementById('bulk-adjust-form');
+    if (bulkAdjForm) bulkAdjForm.addEventListener('submit', handleBulkAdjustSubmit);
+
+    const bulkSearch = document.getElementById('bulk-search-input');
+    if (bulkSearch) bulkSearch.addEventListener('input', renderBulkStockTab);
+
+    const bulkFilter = document.getElementById('bulk-filter-status');
+    if (bulkFilter) bulkFilter.addEventListener('change', renderBulkStockTab);
+
+    const bulkExportBtn = document.getElementById('export-bulk-csv-btn');
+    if (bulkExportBtn) bulkExportBtn.addEventListener('click', exportBulkStockToCSV);
+
+    const bulkQrBtn = document.getElementById('print-bulk-stock-qr-btn');
+    if (bulkQrBtn) {
+        bulkQrBtn.addEventListener('click', () => {
+            const list = getFilteredBulkItems();
+            if (list.length === 0) { alert('No bulk items to print QR stickers.'); return; }
+            printQRLabels(list);
+        });
+    }
+
+    const lowBulkPill = document.getElementById('pill-low-bulk-stock');
+    if (lowBulkPill) {
+        lowBulkPill.addEventListener('click', () => {
+            const sel = document.getElementById('bulk-filter-status');
+            if (sel) sel.value = 'low';
+            switchTab('bulk-stock-tab');
+        });
+    }
+
+    const desktopServerBtn = document.getElementById('btn-desktop-server-mode');
+    if (desktopServerBtn) {
+        desktopServerBtn.addEventListener('click', () => {
+            if (window.imsDesktop && typeof window.imsDesktop.openSettings === 'function') {
+                window.imsDesktop.openSettings();
+            }
+        });
+    }
+}

@@ -24,15 +24,15 @@
     <div class="login-overlay active" id="login-overlay">
         <div class="login-card">
             <div class="login-logo">
-                <div class="logo-icon clickable-logo" id="login-logo-display" style="width: 50px; height: 50px; font-size: 24px;" title="IMS Corporate Logo"><img src="image/IMS-Logo-C.png" alt="IMS Logo" style="width:100%; height:100%; object-fit:contain; border-radius:inherit;"></div>
-                <h2 style="font-family: var(--font-header); font-weight: 700; margin-top: 12px; background: linear-gradient(90deg, #fff, var(--color-primary)); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">IMS Asset Manager</h2>
-                <p style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; margin-top: 4px;">Integrated Marketing Services Ltd.</p>
+                <div class="logo-icon clickable-logo" id="login-logo-display" style="width: 50px; height: 50px; font-size: 24px;" title="Corporate Logo"><img src="image/IMS-Logo-C.png" alt="IMS Logo" style="width:100%; height:100%; object-fit:contain; border-radius:inherit;"></div>
+                <h2 id="login-brand-title" style="font-family: var(--font-header); font-weight: 700; margin-top: 12px; background: linear-gradient(90deg, #fff, var(--color-primary)); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">IMS Asset Manager</h2>
+                <p id="login-company-name" style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; margin-top: 4px;">Integrated Marketing Services Ltd.</p>
             </div>
             
             <form id="login-form">
                 <div class="form-group" style="text-align: left;">
                     <label class="form-label" for="login-username">Username</label>
-                    <input type="text" id="login-username" class="form-input" placeholder="Enter username (admin or staff)" autocomplete="username" required>
+                    <input type="text" id="login-username" class="form-input" placeholder="Username (admin, storekeeper, or staff)" autocomplete="username" required>
                 </div>
                 
                 <div class="form-group" style="text-align: left;">
@@ -58,8 +58,8 @@
             <div class="logo-section">
                 <div class="logo-icon clickable-logo" id="header-logo-display" title="Click to upload custom corporate logo image"><img src="image/IMS-Logo-C.png" alt="IMS Logo" style="width:100%; height:100%; object-fit:contain; border-radius:inherit;"></div>
                 <div class="logo-text">
-                    <h1>Asset Manager</h1>
-                    <p>Integrated Marketing Services Ltd.</p>
+                    <h1 id="header-brand-title">Asset Manager</h1>
+                    <p id="header-company-name">Integrated Marketing Services Ltd.</p>
                 </div>
                 <!-- Hidden file uploader for corporate logo customizer -->
                 <input type="file" id="logo-file-input" accept="image/*" style="display: none;">
@@ -73,19 +73,23 @@
                 </button>
                 <button class="tab-btn" data-tab="inventory-tab">
                     <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path></svg>
-                    Inventory Grid
+                    Inventory
                 </button>
                 <button class="tab-btn" data-tab="dispatch-tab">
                     <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2m0 10v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 12h10"></path></svg>
-                    Storage Dispatch
+                    Dispatch
+                </button>
+                <button class="tab-btn" data-tab="bulk-stock-tab">
+                    <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"></path></svg>
+                    Bulk Stock
                 </button>
                 <button class="tab-btn" data-tab="vendors-tab">
                     <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
                     Vendors
                 </button>
-                <button class="tab-btn admin-only" data-tab="logs-tab">
+                <button class="tab-btn operator-only" data-tab="logs-tab">
                     <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
-                    Activity Trail
+                    Logs
                 </button>
                 <button class="tab-btn admin-only" data-tab="settings-tab">
                     <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path d="M15 12a3 3 0 100-6 3 3 0 000 6z"></path></svg>
@@ -135,6 +139,10 @@
                             <span class="pill-dot"></span>
                             <span id="pill-warranty-text">0 Warranty Alerts</span>
                         </button>
+                        <button type="button" class="health-pill health-pill-danger" id="pill-low-bulk-stock" style="display: none;" title="Click to view low Bulk Stock items">
+                            <span class="pill-dot"></span>
+                            <span id="pill-low-bulk-text">0 Low Bulk Stock</span>
+                        </button>
                     </div>
                 </div>
                 <div class="dash-hero-actions">
@@ -146,7 +154,7 @@
                         <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                         Export CSV
                     </button>
-                    <button type="button" class="btn btn-primary btn-sm admin-only" id="dash-quick-add-btn" style="padding: 8px 14px;">
+                    <button type="button" class="btn btn-primary btn-sm operator-only" id="dash-quick-add-btn" style="padding: 8px 14px;">
                         <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M12 4v16m8-8H4"></path></svg>
                         Add Asset
                     </button>
@@ -416,8 +424,8 @@
             </section>
 
             <section class="dispatch-grid">
-                <!-- Left Panel: Outbound Check-Out / Gate Pass Scanner (Admin) -->
-                <div class="card-chart admin-only" id="dispatch-checkout-card" style="min-height: auto;">
+                <!-- Left Panel: Outbound Check-Out / Gate Pass Scanner (Admin & Storekeeper) -->
+                <div class="card-chart operator-only" id="dispatch-checkout-card" style="min-height: auto;">
                     <div class="card-title">
                         <span>📦 New Storage Check-Out (Dispatch)</span>
                         <span class="card-title-hint" id="dispatch-cart-count">0 items scanned</span>
@@ -497,6 +505,82 @@
             </section>
         </main>
 
+        <!-- ================= BULK / QUANTITY STOCK TAB CONTENT ================= -->
+        <main class="tab-content" id="bulk-stock-tab">
+            <section class="dash-hero-strip" style="margin-bottom: 14px;">
+                <div class="dash-hero-left">
+                    <div class="dash-hero-title-row">
+                        <h2>Bulk &amp; Consumable Stock</h2>
+                    </div>
+                    <p class="dash-hero-subtitle">Track quantity-based storage items (cables, chairs, power strips, event consumables) with Stock In / Event Issue / Return reconciliation.</p>
+                </div>
+                <div class="dash-hero-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="export-bulk-csv-btn" style="padding: 8px 14px;">⬇️ Export CSV</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="print-bulk-stock-qr-btn" style="padding: 8px 14px;">🏷️ Print Bin QRs</button>
+                    <button type="button" class="btn btn-primary btn-sm operator-only" id="btn-add-bulk-item" style="padding: 8px 14px;">+ Add Bulk Item</button>
+                </div>
+            </section>
+
+            <!-- Compact Bulk KPI Strip -->
+            <section class="bulk-summary-strip" id="bulk-summary-strip">
+                <div class="bulk-stat-card">
+                    <span class="bulk-stat-label">BULK SKUs</span>
+                    <strong class="bulk-stat-val" id="bulk-kpi-skus">0</strong>
+                </div>
+                <div class="bulk-stat-card">
+                    <span class="bulk-stat-label">AVAILABLE IN STORAGE</span>
+                    <strong class="bulk-stat-val" style="color: var(--color-success);" id="bulk-kpi-available">0</strong>
+                </div>
+                <div class="bulk-stat-card">
+                    <span class="bulk-stat-label">OUT ON EVENTS</span>
+                    <strong class="bulk-stat-val" style="color: #0284c7;" id="bulk-kpi-out">0</strong>
+                </div>
+                <div class="bulk-stat-card">
+                    <span class="bulk-stat-label">LOW STOCK ALERTS</span>
+                    <strong class="bulk-stat-val" style="color: var(--color-danger);" id="bulk-kpi-low">0</strong>
+                </div>
+            </section>
+
+            <section class="control-bar" style="margin-top: 12px;">
+                <div class="search-filter-group">
+                    <div class="input-search-wrapper">
+                        <svg class="search-icon-svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                        <input type="text" id="bulk-search-input" class="input-search" placeholder="Search bulk SKU, item name, storage bin/rack...">
+                    </div>
+                    <select id="bulk-filter-status" class="select-filter">
+                        <option value="all">All Stock Levels</option>
+                        <option value="low">Low Stock Only</option>
+                        <option value="out">Has Units Out</option>
+                    </select>
+                </div>
+            </section>
+
+            <section class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>SKU</th>
+                            <th>Item Name &amp; Category</th>
+                            <th>Bin / Rack</th>
+                            <th>Available</th>
+                            <th>Out</th>
+                            <th>Total</th>
+                            <th>Status</th>
+                            <th style="text-align: right;">Stock Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="bulk-stock-tbody">
+                        <!-- Dynamic Bulk Stock Rows -->
+                    </tbody>
+                </table>
+                <div id="bulk-empty-state" class="empty-state" style="display: none;">
+                    <div class="empty-state-icon">📦</div>
+                    <h3>No Bulk Quantity Items Yet</h3>
+                    <p>Add non-serialized storage items like HDMI cables, folding chairs, power strips, or consumables to track quantities.</p>
+                </div>
+            </section>
+        </main>
+
         <!-- ================= VENDORS TAB CONTENT ================= -->
         <main class="tab-content" id="vendors-tab">
             <section class="control-bar">
@@ -539,14 +623,14 @@
         </main>
 
         <!-- ================= LOGS TAB CONTENT ================= -->
-        <main class="tab-content admin-only" id="logs-tab">
+        <main class="tab-content operator-only" id="logs-tab">
             <section class="control-bar">
                 <div class="search-filter-group">
                     <div class="input-search-wrapper">
                         <svg class="search-icon-svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                             <path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
                         </svg>
-                        <input type="text" id="logs-search" class="input-search" placeholder="Search logs by tag, action, details...">
+                        <input type="text" id="logs-search" class="input-search" placeholder="Search logs by tag, action, operator, details...">
                     </div>
                     <select id="filter-log-type" class="select-filter">
                         <option value="all">All Actions</option>
@@ -555,10 +639,11 @@
                         <option value="Return">Return</option>
                         <option value="Maintenance">Maintenance</option>
                         <option value="Status Change">Status Change</option>
+                        <option value="Bulk Stock">Bulk Stock</option>
                     </select>
                 </div>
                 <div>
-                    <button class="btn btn-secondary btn-sm" id="clear-logs-btn">Clear Logs</button>
+                    <button class="btn btn-secondary btn-sm admin-only" id="clear-logs-btn">Clear Logs</button>
                 </div>
             </section>
 
@@ -596,6 +681,84 @@
         
         <!-- ================= SETTINGS TAB CONTENT ================= -->
         <main class="tab-content admin-only" id="settings-tab">
+            <!-- Stage 3: White-Label Branding & Multi-User Role Management -->
+            <div class="settings-grid-2col" style="margin-bottom: 24px;">
+                <!-- White-Label Company Branding Card -->
+                <div class="card-chart" style="min-height: auto;">
+                    <div class="card-title">
+                        <span>🏢 White-Label Company Branding</span>
+                        <span class="card-title-hint">Applies to UI, QR Labels &amp; Challans</span>
+                    </div>
+                    <form id="company-branding-form" style="margin-top: 12px; display: flex; flex-direction: column; gap: 10px;">
+                        <div class="form-group-row">
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label class="form-label" for="brand-company-name">Company Name *</label>
+                                <input type="text" id="brand-company-name" class="form-input" placeholder="e.g. Integrated Marketing Services Ltd." required>
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label class="form-label" for="brand-short-name">Short Brand / QR Header *</label>
+                                <input type="text" id="brand-short-name" class="form-input" placeholder="e.g. IMS" maxlength="20" required>
+                            </div>
+                        </div>
+                        <div class="form-group-row">
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label class="form-label" for="brand-subtitle">App Subtitle</label>
+                                <input type="text" id="brand-subtitle" class="form-input" placeholder="IT Asset &amp; Storage Inventory">
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label class="form-label" for="brand-currency">Currency Symbol *</label>
+                                <select id="brand-currency" class="form-select">
+                                    <option value="৳|en-IN">৳ — Bangladeshi Taka (BDT)</option>
+                                    <option value="$|en-US">$ — US Dollar (USD)</option>
+                                    <option value="€|de-DE">€ — Euro (EUR)</option>
+                                    <option value="£|en-GB">£ — British Pound (GBP)</option>
+                                    <option value="₹|en-IN">₹ — Indian Rupee (INR)</option>
+                                    <option value="AED |en-US">AED — UAE Dirham</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group-row">
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label class="form-label" for="brand-address">Office / Storage Address</label>
+                                <input type="text" id="brand-address" class="form-input" placeholder="Dhaka, Bangladesh">
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label class="form-label" for="brand-phone">Contact Phone</label>
+                                <input type="text" id="brand-phone" class="form-input" placeholder="+880-1XXX-XXXXXX">
+                            </div>
+                        </div>
+                        <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 6px; gap: 10px; flex-wrap: wrap;">
+                            <span style="font-size: 11.5px; color: var(--text-muted);">Tip: Click the header logo anytime to upload a custom company logo image.</span>
+                            <button type="submit" class="btn btn-primary btn-sm" style="padding: 9px 18px;">Save Branding</button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Multi-User Accounts & Role Management Card -->
+                <div class="card-chart" style="min-height: auto;">
+                    <div class="card-title">
+                        <span>👥 Multi-User Accounts &amp; Roles</span>
+                        <span class="card-title-hint">Admin • Storekeeper • Viewer</span>
+                    </div>
+                    <form id="create-user-form" style="margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                        <input type="text" id="new-user-fullname" class="form-input" placeholder="Full Name (e.g. Rahim Store)" required style="margin-bottom: 0;">
+                        <input type="text" id="new-user-username" class="form-input" placeholder="Username (e.g. rahim)" required style="margin-bottom: 0;">
+                        <input type="password" id="new-user-password" class="form-input" placeholder="Password (min 4 chars)" required style="margin-bottom: 0;">
+                        <div style="display: flex; gap: 6px;">
+                            <select id="new-user-role" class="form-select" style="flex: 1;">
+                                <option value="storekeeper">Storekeeper (Scan In/Out)</option>
+                                <option value="admin">Admin (Full Access)</option>
+                                <option value="viewer">Viewer (Read-Only)</option>
+                            </select>
+                            <button type="submit" class="btn btn-primary btn-sm" style="flex-shrink: 0; padding: 8px 12px;">+ Add</button>
+                        </div>
+                    </form>
+                    <div id="users-list-container" style="margin-top: 12px; display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto; padding-right: 4px;">
+                        <div style="font-size: 12px; color: var(--text-muted); text-align: center; padding: 12px;">Loading team accounts...</div>
+                    </div>
+                </div>
+            </div>
+
             <div class="settings-grid-2col" style="margin-bottom: 24px;">
                 <!-- Security Settings (Change Password) -->
                 <div class="card-chart">
@@ -725,20 +888,25 @@
                     </div>
                 </div>
 
-                <!-- Neon PostgreSQL Cloud Status Panel -->
+                <!-- Server Mode & Local / Cloud Sync Panel -->
                 <div class="card-chart" style="min-height: auto; height: fit-content;">
                     <div class="card-title">
-                        <span>Neon PostgreSQL Cloud Sync</span>
+                        <span>🌐 Server Connection (Cloud &amp; Local Office)</span>
                         <svg width="18" height="18" fill="none" stroke="var(--color-success)" stroke-width="2" viewBox="0 0 24 24"><path d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"></path></svg>
                     </div>
                     
                     <div style="display:flex; flex-direction:column; gap:12px; margin-top:14px; background:var(--bg-input); padding:16px; border-radius:var(--radius-md); border:1px solid var(--border-color);">
                         <p id="neon-sync-details" style="font-size:13px; color:var(--text-secondary); line-height:1.45;">
-                            Checking cloud database connection...
+                            Checking server database connection...
                         </p>
+                        <div id="lan-access-box" style="display: none; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 8px; padding: 10px 12px; font-size: 12px;">
+                            <div style="font-weight: 600; color: var(--color-success); margin-bottom: 4px;">📶 Local Office Wi-Fi / LAN Access URLs (Phones &amp; PCs):</div>
+                            <div id="lan-urls-list" style="display: flex; flex-direction: column; gap: 4px; font-family: monospace;"></div>
+                        </div>
                         <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:4px;">
-                            <button type="button" class="btn btn-secondary btn-sm" id="btn-neon-pull">⬇️ Refresh from Cloud</button>
-                            <button type="button" class="btn btn-primary btn-sm" id="btn-neon-push">⬆️ Force Save to Cloud</button>
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-neon-pull">⬇️ Refresh from Server</button>
+                            <button type="button" class="btn btn-primary btn-sm" id="btn-neon-push">⬆️ Force Save to Server</button>
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-desktop-server-mode" style="display: none;">⚙️ Switch Local / Cloud Mode</button>
                         </div>
                     </div>
                 </div>
@@ -746,8 +914,8 @@
         </main>
 
         <!-- Dynamic Footer -->
-        <footer>
-            IMS IT Asset & Inventory Manager &copy; 2026. Designed for Integrated Marketing Services Ltd.
+        <footer id="footer-company-text">
+            IMS IT Asset &amp; Inventory Manager &copy; 2026. Designed for Integrated Marketing Services Ltd.
         </footer>
     </div>
 
@@ -855,7 +1023,7 @@
         <div>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 12px;">
                 <h4 class="drawer-section-title" style="margin-bottom:0;">Parts Replaced & Upgrades</h4>
-                <button class="btn btn-secondary btn-sm admin-only" id="btn-drawer-add-maintenance" style="padding: 3px 8px; font-size:11px;">+ Log Upgrade</button>
+                <button class="btn btn-secondary btn-sm operator-only" id="btn-drawer-add-maintenance" style="padding: 3px 8px; font-size:11px;">+ Log Upgrade</button>
             </div>
             <div class="upgrade-log-list" id="drawer-maintenance-list">
                 <!-- Replaced parts logs injected dynamically -->
@@ -1236,7 +1404,7 @@
             </div>
 
             <!-- Return Scan Input + Camera -->
-            <div class="scan-desk-box admin-only" style="margin-top: 0;">
+            <div class="scan-desk-box operator-only" style="margin-top: 0;">
                 <div class="scan-input-bar">
                     <input type="text" id="return-scan-input" class="form-input" placeholder="Scan returning item barcode / QR + Enter..." autocomplete="off">
                     <button type="button" class="btn btn-primary" id="btn-return-scan-submit" style="flex-shrink:0;">Check In</button>
@@ -1257,10 +1425,114 @@
             <div class="modal-footer" style="justify-content: space-between;">
                 <button type="button" class="btn btn-secondary" id="btn-return-print-challan">🖨️ Print Challan</button>
                 <div style="display: flex; gap: 8px;">
-                    <button type="button" class="btn btn-primary admin-only" id="btn-return-mark-all">✓ Mark All Returned</button>
+                    <button type="button" class="btn btn-primary operator-only" id="btn-return-mark-all">✓ Mark All Returned</button>
                     <button type="button" class="btn btn-secondary" id="btn-return-done">Close</button>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- ================= ADD / EDIT BULK STOCK ITEM MODAL ================= -->
+    <div class="modal-overlay" id="bulk-item-modal">
+        <div class="modal-card" style="width: 520px;">
+            <div class="modal-header">
+                <h3 class="modal-title" id="bulk-item-modal-title">Add Bulk / Quantity Stock Item</h3>
+                <button class="drawer-close" style="font-size:28px;" onclick="closeModal('bulk-item-modal')">&times;</button>
+            </div>
+            <form id="bulk-item-form">
+                <input type="hidden" id="bulk-form-id">
+                <div class="form-group-row">
+                    <div class="form-group">
+                        <label class="form-label" for="bulk-sku">Bulk SKU *</label>
+                        <input type="text" id="bulk-sku" class="form-input" placeholder="e.g. BLK-001" style="font-family: monospace; font-weight: 600;" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="bulk-category">Category *</label>
+                        <input type="text" id="bulk-category" class="form-input" placeholder="e.g. Cables, Event Furniture, Power" required>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="bulk-name">Item Name *</label>
+                    <input type="text" id="bulk-name" class="form-input" placeholder="e.g. HDMI Cable 10m Heavy-Duty" required>
+                </div>
+                <div class="form-group-row">
+                    <div class="form-group">
+                        <label class="form-label" for="bulk-unit">Unit *</label>
+                        <select id="bulk-unit" class="form-select">
+                            <option value="pcs">pcs (Pieces)</option>
+                            <option value="sets">sets (Sets)</option>
+                            <option value="rolls">rolls (Rolls)</option>
+                            <option value="boxes">boxes (Boxes)</option>
+                            <option value="meters">meters (Meters)</option>
+                            <option value="packs">packs (Packs)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="bulk-location">Storage Bin / Rack</label>
+                        <input type="text" id="bulk-location" class="form-input" placeholder="e.g. Shelf B-3, Rack 2">
+                    </div>
+                </div>
+                <div class="form-group-row">
+                    <div class="form-group">
+                        <label class="form-label" for="bulk-qty">Initial / Total Quantity *</label>
+                        <input type="number" id="bulk-qty" class="form-input" min="0" value="10" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="bulk-min-alert">Low Stock Alert Threshold *</label>
+                        <input type="number" id="bulk-min-alert" class="form-input" min="0" value="5" required>
+                    </div>
+                </div>
+                <div class="form-group-row">
+                    <div class="form-group">
+                        <label class="form-label" for="bulk-unit-cost">Unit Cost (Optional)</label>
+                        <input type="number" id="bulk-unit-cost" class="form-input" min="0" step="0.01" value="0">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="bulk-notes">Notes</label>
+                        <input type="text" id="bulk-notes" class="form-input" placeholder="Optional specs or supplier">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('bulk-item-modal')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save Bulk Item</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= BULK STOCK MOVEMENT MODAL ================= -->
+    <div class="modal-overlay" id="bulk-adjust-modal">
+        <div class="modal-card" style="width: 460px;">
+            <div class="modal-header">
+                <h3 class="modal-title" id="bulk-adjust-title">Adjust Bulk Stock</h3>
+                <button class="drawer-close" style="font-size:28px;" onclick="closeModal('bulk-adjust-modal')">&times;</button>
+            </div>
+            <form id="bulk-adjust-form">
+                <input type="hidden" id="bulk-adjust-id">
+                <input type="hidden" id="bulk-adjust-action">
+                <p id="bulk-adjust-summary" style="font-size: 13px; color: var(--text-secondary); margin-bottom: 14px;"></p>
+
+                <div class="form-group">
+                    <label class="form-label" for="bulk-adjust-qty">Quantity *</label>
+                    <input type="number" id="bulk-adjust-qty" class="form-input" min="1" value="1" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="bulk-adjust-event">Event / Reason / PO Reference</label>
+                    <input type="text" id="bulk-adjust-event" class="form-input" placeholder="e.g. ICCB Expo Setup or Restock Purchase">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="bulk-adjust-handler">Handler / Staff Name</label>
+                    <input type="text" id="bulk-adjust-handler" class="form-input" list="employees-list" placeholder="Who received or returned items?">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="bulk-adjust-notes">Notes</label>
+                    <input type="text" id="bulk-adjust-notes" class="form-input" placeholder="Optional remarks">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('bulk-adjust-modal')">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="bulk-adjust-submit-btn">Confirm Movement</button>
+                </div>
+            </form>
         </div>
     </div>
 
