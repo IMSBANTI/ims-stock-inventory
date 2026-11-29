@@ -7,6 +7,7 @@ let state = {
     employees: [],
     maintenance: [],
     transactions: [],
+    dispatches: [],
     categories: ['Laptop', 'Computer', 'Printer', 'UPS', 'Accessory', 'Monitor', 'Scanner'],
     departments: ['IT Consultant', 'Studio', 'Human Resources', 'Finance & Accounts', 'IT', 'Operations', 'Business Development', 'Outsourcing', 'CLAN'],
     theme: 'dark',
@@ -117,8 +118,11 @@ const DOM = {
     dashLiveSummary: document.getElementById('dash-live-summary'),
     pillAvailableStock: document.getElementById('pill-available-stock'),
     pillAvailableText: document.getElementById('pill-available-text'),
+    pillDispatchedStock: document.getElementById('pill-dispatched-stock'),
+    pillDispatchedText: document.getElementById('pill-dispatched-text'),
     pillWarrantyAlerts: document.getElementById('pill-warranty-alerts'),
     pillWarrantyText: document.getElementById('pill-warranty-text'),
+    dashQuickDispatchBtn: document.getElementById('dash-quick-dispatch-btn'),
     dashQuickAddBtn: document.getElementById('dash-quick-add-btn'),
     dashQuickExportBtn: document.getElementById('dash-quick-export-btn'),
     kpiWorkstations: document.getElementById('kpi-workstations'),
@@ -193,6 +197,8 @@ const DOM = {
     drawerRetireBtn: document.getElementById('drawer-retire-btn'),
     drawerDeleteBtn: document.getElementById('drawer-delete-btn'),
     drawerPrintHandoverBtn: document.getElementById('drawer-print-handover-btn'),
+    drawerPrintQrBtn: document.getElementById('drawer-print-qr-btn'),
+    printBulkQrBtn: document.getElementById('print-bulk-qr-btn'),
     btnDrawerAddMaintenance: document.getElementById('btn-drawer-add-maintenance'),
 
     // Attachments drawer display
@@ -858,14 +864,38 @@ function setupEventListeners() {
     });
 
     // Dashboard Quick Actions, Health Pills & Clickable KPIs
+    if (DOM.dashQuickDispatchBtn) {
+        DOM.dashQuickDispatchBtn.addEventListener('click', () => {
+            switchTab('dispatch-tab');
+            const inp = document.getElementById('dispatch-scan-input');
+            if (inp) setTimeout(() => inp.focus(), 100);
+        });
+    }
     if (DOM.dashQuickAddBtn) DOM.dashQuickAddBtn.addEventListener('click', () => openAssetModal());
     if (DOM.dashQuickExportBtn) DOM.dashQuickExportBtn.addEventListener('click', exportInventoryToCSV);
     if (DOM.pillAvailableStock) {
         DOM.pillAvailableStock.addEventListener('click', () => navigateToFilteredInventory({ status: 'Available' }));
     }
+    if (DOM.pillDispatchedStock) {
+        DOM.pillDispatchedStock.addEventListener('click', () => switchTab('dispatch-tab'));
+    }
     if (DOM.pillWarrantyAlerts) {
         DOM.pillWarrantyAlerts.addEventListener('click', () => navigateToFilteredInventory({ warranty: 'alerts' }));
     }
+
+    // Bulk QR Label Print button in Inventory Grid
+    if (DOM.printBulkQrBtn) {
+        DOM.printBulkQrBtn.addEventListener('click', () => {
+            const list = getFilteredInventoryAssets();
+            if (list.length === 0) {
+                alert('No assets match the current filter to print QR labels.');
+                return;
+            }
+            printQRLabels(list);
+        });
+    }
+
+    setupDispatchEventListeners();
 
     const kpiWorkCard = document.getElementById('kpi-card-workstations');
     if (kpiWorkCard) kpiWorkCard.addEventListener('click', () => navigateToFilteredInventory({}));
@@ -1009,6 +1039,7 @@ function saveStateLocally() {
         localStorage.setItem('ims_employees', JSON.stringify(state.employees));
         localStorage.setItem('ims_maintenance', JSON.stringify(state.maintenance));
         localStorage.setItem('ims_transactions', JSON.stringify(state.transactions));
+        localStorage.setItem('ims_dispatches', JSON.stringify(state.dispatches || []));
         localStorage.setItem('ims_categories', JSON.stringify(state.categories));
         localStorage.setItem('ims_departments', JSON.stringify(state.departments));
     } catch (err) {
@@ -1023,10 +1054,12 @@ function loadState() {
         state.employees = JSON.parse(localStorage.getItem('ims_employees')) || [];
         state.maintenance = JSON.parse(localStorage.getItem('ims_maintenance')) || [];
         state.transactions = JSON.parse(localStorage.getItem('ims_transactions')) || [];
+        state.dispatches = JSON.parse(localStorage.getItem('ims_dispatches')) || [];
         state.categories = JSON.parse(localStorage.getItem('ims_categories')) || ['Laptop', 'Computer', 'Printer', 'UPS', 'Accessory', 'Monitor', 'Scanner'];
         state.departments = JSON.parse(localStorage.getItem('ims_departments')) || ['IT Consultant', 'Studio', 'Human Resources', 'Finance & Accounts', 'IT', 'Operations', 'Business Development', 'Outsourcing', 'CLAN'];
     } catch {
         state.assets = [];
+        state.dispatches = [];
     }
 
     state.adminPassword = localStorage.getItem('ims_admin_password') || 'queenbee';
@@ -1062,12 +1095,13 @@ function seedDemoData(notifyUser = true) {
 }
 
 function confirmResetDatabase() {
-    if (confirm('WARNING: Are you sure you want to wipe the IMS Asset database? This deletes all computers, laptops, parts, vendors, and assignments!')) {
+    if (confirm('WARNING: Are you sure you want to wipe the IMS Asset database? This deletes all computers, laptops, parts, vendors, dispatches, and assignments!')) {
         state.assets = [];
         state.vendors = [];
         state.employees = [];
         state.maintenance = [];
         state.transactions = [];
+        state.dispatches = [];
         saveState();
         renderAll();
         alert('Database wiped. Starting with an empty asset management console.');
@@ -1076,6 +1110,7 @@ function confirmResetDatabase() {
 
 // ================= GENERAL UI CONTROLLER =================
 function switchTab(tabId) {
+    if (typeof stopAllCameraScanners === 'function') stopAllCameraScanners();
     DOM.tabButtons.forEach(btn => {
         btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
     });
@@ -1084,6 +1119,8 @@ function switchTab(tabId) {
     });
     if (tabId === 'dashboard-tab') {
         renderDashboardCharts();
+    } else if (tabId === 'dispatch-tab') {
+        renderDispatchTab();
     }
 }
 
@@ -1101,6 +1138,7 @@ function renderAll() {
     }
 
     renderInventoryTable();
+    renderDispatchTab();
     renderVendors();
     renderLogs();
     renderSettingsManagers();
@@ -1218,6 +1256,10 @@ function renderDashboardKPIs() {
     }
     if (DOM.pillAvailableText) {
         DOM.pillAvailableText.textContent = `${availableAssets} Ready in Stock`;
+    }
+    if (DOM.pillDispatchedText) {
+        const dispatchedCount = activeAssets.filter(a => a.status === 'Dispatched').length;
+        DOM.pillDispatchedText.textContent = `${dispatchedCount} Out on Dispatch`;
     }
     if (DOM.pillWarrantyText && DOM.pillWarrantyAlerts) {
         let expiredCount = 0;
@@ -1414,14 +1456,14 @@ function renderDashboardCharts() {
     const statusBreakdown = {};
     state.categories.forEach(cat => {
         counts[cat] = 0;
-        statusBreakdown[cat] = { Assigned: 0, Available: 0, Maintenance: 0, Retired: 0 };
+        statusBreakdown[cat] = { Assigned: 0, Available: 0, Dispatched: 0, Maintenance: 0, Retired: 0 };
     });
 
     state.assets.forEach(a => {
         const cat = a.category || 'Other';
         if (counts[cat] === undefined) {
             counts[cat] = 0;
-            statusBreakdown[cat] = { Assigned: 0, Available: 0, Maintenance: 0, Retired: 0 };
+            statusBreakdown[cat] = { Assigned: 0, Available: 0, Dispatched: 0, Maintenance: 0, Retired: 0 };
         }
         counts[cat]++;
         const st = a.status || 'Available';
@@ -1448,6 +1490,7 @@ function renderDashboardCharts() {
             const parts = [];
             if (breakdown.Assigned > 0) parts.push(`<span style="color: var(--text-primary); font-weight:600;">${breakdown.Assigned}</span> Assigned`);
             if (breakdown.Available > 0) parts.push(`<span style="color: var(--color-success); font-weight:600;">${breakdown.Available}</span> Available`);
+            if (breakdown.Dispatched > 0) parts.push(`<span style="color: #0284c7; font-weight:600;">${breakdown.Dispatched}</span> Out`);
             if (breakdown.Maintenance > 0) parts.push(`<span style="color: var(--color-warning); font-weight:600;">${breakdown.Maintenance}</span> Repair`);
             if (breakdown.Retired > 0) parts.push(`<span style="color: var(--color-danger); font-weight:600;">${breakdown.Retired}</span> Retired`);
 
@@ -1726,21 +1769,12 @@ function renderPaginationControls(totalPages) {
 }
 
 // ================= INVENTORY TABLE CONTROLLER =================
-function renderInventoryTable() {
-    const tableBody = DOM.inventoryTableBody;
+function getFilteredInventoryAssets() {
     const query = (DOM.inventorySearch ? DOM.inventorySearch.value : '').trim().toLowerCase();
     const catFilter = (DOM.filterCategory && DOM.filterCategory.value) || 'all';
     const deptFilter = (DOM.filterDepartment && DOM.filterDepartment.value) || 'all';
     const statFilter = (DOM.filterStatus && DOM.filterStatus.value) || 'all';
     const warrantyFilter = (DOM.filterWarranty && DOM.filterWarranty.value) || 'all';
-
-    // Show/hide 1-click Clear Filters button whenever any filter is active
-    const hasActiveFilters = Boolean(query) || catFilter !== 'all' || deptFilter !== 'all' || statFilter !== 'all' || warrantyFilter !== 'all';
-    if (DOM.btnClearFilters) {
-        DOM.btnClearFilters.style.display = hasActiveFilters ? 'inline-flex' : 'none';
-    }
-
-    tableBody.innerHTML = '';
 
     let filtered = state.assets.filter(asset => {
         if (catFilter !== 'all' && asset.category !== catFilter) return false;
@@ -1782,7 +1816,26 @@ function renderInventoryTable() {
         return true;
     });
 
-    filtered = sortAssets(filtered);
+    return sortAssets(filtered);
+}
+
+function renderInventoryTable() {
+    const tableBody = DOM.inventoryTableBody;
+    const query = (DOM.inventorySearch ? DOM.inventorySearch.value : '').trim().toLowerCase();
+    const catFilter = (DOM.filterCategory && DOM.filterCategory.value) || 'all';
+    const deptFilter = (DOM.filterDepartment && DOM.filterDepartment.value) || 'all';
+    const statFilter = (DOM.filterStatus && DOM.filterStatus.value) || 'all';
+    const warrantyFilter = (DOM.filterWarranty && DOM.filterWarranty.value) || 'all';
+
+    // Show/hide 1-click Clear Filters button whenever any filter is active
+    const hasActiveFilters = Boolean(query) || catFilter !== 'all' || deptFilter !== 'all' || statFilter !== 'all' || warrantyFilter !== 'all';
+    if (DOM.btnClearFilters) {
+        DOM.btnClearFilters.style.display = hasActiveFilters ? 'inline-flex' : 'none';
+    }
+
+    tableBody.innerHTML = '';
+
+    const filtered = getFilteredInventoryAssets();
 
     if (filtered.length === 0) {
         DOM.inventoryEmptyState.style.display = 'flex';
@@ -1949,6 +2002,13 @@ function openDrawer(assetId) {
         if (asset.status === 'Retired') {
             DOM.drawerAssignmentDesc.innerHTML = '<span style="color:var(--color-danger);">Retired / Out of service</span>';
             assignActions.innerHTML = `<button class="btn btn-secondary btn-sm" onclick="toggleRetireAsset('${safeId}')">Restore Stock</button>`;
+        } else if (asset.status === 'Dispatched') {
+            const activeDsp = (state.dispatches || []).find(d => d.id === asset.activeDispatchId) || (state.dispatches || []).find(d => d.status !== 'Returned' && d.items.some(i => i.assetId === asset.id && !i.returned));
+            const dspLabel = activeDsp ? `${escapeHtml(activeDsp.eventName)} (${escapeHtml(activeDsp.handler)})` : 'Out from Storage House';
+            DOM.drawerAssignmentDesc.innerHTML = `<span style="color:#06b6d4; font-weight:600;">🚚 Dispatched:</span> ${dspLabel}`;
+            assignActions.innerHTML = activeDsp
+                ? `<button class="btn btn-primary btn-sm" onclick="closeDrawer(); openReturnScanModal('${escapeHtml(activeDsp.id)}')">📥 Check In</button>`
+                : `<button class="btn btn-primary btn-sm" onclick="setAssetAvailable('${safeId}'); closeDrawer();">Return to Stock</button>`;
         } else if (asset.status === 'Assigned') {
             DOM.drawerAssignmentDesc.innerHTML = `Assigned to <strong>${escapeHtml(asset.assignedUser)}</strong> (${escapeHtml(asset.department)})`;
             assignActions.innerHTML = `<button class="btn btn-secondary btn-sm" onclick="returnAsset('${safeId}'); closeDrawer();">Return Stock</button>`;
@@ -1996,9 +2056,12 @@ function openDrawer(assetId) {
         if (DOM.drawerRetireBtn) DOM.drawerRetireBtn.style.display = 'none';
     }
 
-    // Print Handover / Gate Pass button
+    // Print Handover & QR Label buttons
     if (DOM.drawerPrintHandoverBtn) {
         DOM.drawerPrintHandoverBtn.onclick = () => printAssetHandover(asset.id);
+    }
+    if (DOM.drawerPrintQrBtn) {
+        DOM.drawerPrintQrBtn.onclick = () => printQRLabels([asset]);
     }
 
     // Maintenance history list
@@ -3256,13 +3319,14 @@ function importMaintenanceFromCSV(e) {
 // ================= COMPLETE SYSTEM BACKUP (ALL-IN-ONE JSON) =================
 function exportFullSystemBackup() {
     const backupObj = {
-        version: '2.0',
+        version: '2.1',
         exportedAt: new Date().toISOString(),
         assets: state.assets,
         vendors: state.vendors,
         employees: state.employees,
         maintenance: state.maintenance,
         transactions: state.transactions,
+        dispatches: state.dispatches || [],
         categories: state.categories,
         departments: state.departments
     };
@@ -3286,12 +3350,13 @@ function importFullSystemBackup(e) {
             state.employees = data.employees || [];
             state.maintenance = data.maintenance || [];
             state.transactions = data.transactions || [];
+            state.dispatches = Array.isArray(data.dispatches) ? data.dispatches : [];
             if (Array.isArray(data.categories)) state.categories = data.categories;
             if (Array.isArray(data.departments)) state.departments = data.departments;
 
             saveState();
             renderAll();
-            alert(`Complete system restored:\n• ${state.assets.length} Assets\n• ${state.vendors.length} Vendors\n• ${state.maintenance.length} Maintenance Logs\n\nAll records saved and synced!`);
+            alert(`Complete system restored:\n• ${state.assets.length} Assets\n• ${state.vendors.length} Vendors\n• ${state.maintenance.length} Maintenance Logs\n• ${state.dispatches.length} Dispatches\n\nAll records saved and synced!`);
         } catch (err) {
             console.error(err);
             alert('Error reading backup file. Please ensure it is a valid JSON file.');
@@ -3708,6 +3773,7 @@ function triggerNeonCloudSync(immediate = false, notifyUser = false) {
                 employees: state.employees,
                 maintenance: state.maintenance,
                 transactions: state.transactions,
+                dispatches: state.dispatches || [],
                 categories: state.categories,
                 departments: state.departments
             })
@@ -3757,6 +3823,7 @@ async function pullFromNeonCloud(notifyUser = false) {
             if (Array.isArray(stateData.data.employees)) state.employees = stateData.data.employees;
             if (Array.isArray(stateData.data.maintenance)) state.maintenance = stateData.data.maintenance;
             if (Array.isArray(stateData.data.transactions)) state.transactions = stateData.data.transactions;
+            if (Array.isArray(stateData.data.dispatches)) state.dispatches = stateData.data.dispatches;
             if (Array.isArray(stateData.data.categories)) state.categories = stateData.data.categories;
             if (Array.isArray(stateData.data.departments)) state.departments = stateData.data.departments;
 
@@ -3773,3 +3840,842 @@ async function pullFromNeonCloud(notifyUser = false) {
     }
     return false;
 }
+
+
+// =========================================================================
+// STAGE 1: QR / BARCODE LABELS, DUAL SCANNER & STORAGE HOUSE DISPATCH ENGINE
+// =========================================================================
+
+let outboundScanCart = []; // Array of asset IDs queued to leave storage
+let dispatchListFilter = 'active'; // 'active' or 'all'
+let activeCameraScanner = null;
+let activeCameraTarget = null; // 'dispatch' or 'return'
+let lastScannedCode = '';
+let lastScannedTime = 0;
+
+// Web Audio API confirmation beep (no external mp3 required)
+function playScanBeep(isSuccess = true) {
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        if (isSuccess) {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(920, ctx.currentTime);
+            gain.gain.setValueAtTime(0.18, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.11);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.12);
+        } else {
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(220, ctx.currentTime);
+            gain.gain.setValueAtTime(0.16, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.26);
+        }
+    } catch {
+        // Ignore audio autoplay blocks
+    }
+}
+
+// Lookup asset by Tag OR Serial Number
+function findAssetByBarcode(rawCode) {
+    const code = (rawCode || '').trim().toUpperCase();
+    if (!code) return null;
+    return state.assets.find(
+        a => (a.tag || '').trim().toUpperCase() === code ||
+             (a.serial && a.serial.trim().toUpperCase() === code)
+    ) || null;
+}
+
+// ================= CAMERA BARCODE / QR SCANNER =================
+async function stopAllCameraScanners() {
+    if (activeCameraScanner) {
+        try {
+            await activeCameraScanner.stop();
+            activeCameraScanner.clear();
+        } catch {
+            // ignore stop errors
+        }
+        activeCameraScanner = null;
+        activeCameraTarget = null;
+    }
+    const dw = document.getElementById('dispatch-camera-wrapper');
+    const rw = document.getElementById('return-camera-wrapper');
+    if (dw) dw.style.display = 'none';
+    if (rw) rw.style.display = 'none';
+}
+
+async function startCameraScanner(mode) {
+    if (typeof Html5Qrcode === 'undefined') {
+        alert('Camera scanner library is still loading or offline. You can still use a USB scanner or type the Asset Tag manually.');
+        return;
+    }
+    if (activeCameraTarget === mode) {
+        await stopAllCameraScanners();
+        return;
+    }
+    await stopAllCameraScanners();
+
+    const wrapperId = mode === 'dispatch' ? 'dispatch-camera-wrapper' : 'return-camera-wrapper';
+    const readerId = mode === 'dispatch' ? 'dispatch-camera-reader' : 'return-camera-reader';
+    const feedbackEl = document.getElementById(mode === 'dispatch' ? 'dispatch-scan-feedback' : 'return-scan-feedback');
+    const wrapper = document.getElementById(wrapperId);
+    if (!wrapper) return;
+
+    wrapper.style.display = 'block';
+    activeCameraTarget = mode;
+
+    try {
+        activeCameraScanner = new Html5Qrcode(readerId);
+        await activeCameraScanner.start(
+            { facingMode: 'environment' },
+            { fps: 10, qrbox: { width: 220, height: 180 } },
+            (decodedText) => {
+                const now = Date.now();
+                const clean = (decodedText || '').trim();
+                // Debounce duplicate scans of same sticker for 1.8 seconds
+                if (clean === lastScannedCode && now - lastScannedTime < 1800) return;
+                lastScannedCode = clean;
+                lastScannedTime = now;
+
+                if (mode === 'dispatch') {
+                    handleDispatchScanCode(clean);
+                } else {
+                    handleReturnScanCode(clean);
+                }
+            },
+            () => { /* ignore per-frame no-QR noise */ }
+        );
+        if (feedbackEl) {
+            feedbackEl.className = 'scan-feedback-line ok';
+            feedbackEl.textContent = '📷 Camera active — point at any IMS QR or Barcode sticker.';
+        }
+    } catch (err) {
+        console.error('Camera error:', err);
+        await stopAllCameraScanners();
+        if (feedbackEl) {
+            feedbackEl.className = 'scan-feedback-line err';
+            feedbackEl.textContent = 'Camera access denied or unavailable (HTTPS required on phones). You can still use USB scanner or manual entry.';
+        }
+    }
+}
+
+// ================= DISPATCH EVENT LISTENERS =================
+function setupDispatchEventListeners() {
+    const scanInput = document.getElementById('dispatch-scan-input');
+    const scanAddBtn = document.getElementById('btn-dispatch-scan-add');
+    const camToggleBtn = document.getElementById('btn-dispatch-camera-toggle');
+    const camStopBtn = document.getElementById('btn-dispatch-camera-stop');
+    const clearBtn = document.getElementById('btn-dispatch-clear');
+    const dispatchForm = document.getElementById('dispatch-form');
+    const filterActiveBtn = document.getElementById('btn-dispatch-filter-active');
+    const filterAllBtn = document.getElementById('btn-dispatch-filter-all');
+    const printAllLabelsBtn = document.getElementById('btn-dispatch-print-labels');
+
+    if (scanInput) {
+        scanInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const val = scanInput.value.trim();
+                if (val) {
+                    handleDispatchScanCode(val);
+                    scanInput.value = '';
+                }
+            }
+        });
+    }
+    if (scanAddBtn && scanInput) {
+        scanAddBtn.addEventListener('click', () => {
+            const val = scanInput.value.trim();
+            if (val) {
+                handleDispatchScanCode(val);
+                scanInput.value = '';
+                scanInput.focus();
+            }
+        });
+    }
+    if (camToggleBtn) camToggleBtn.addEventListener('click', () => startCameraScanner('dispatch'));
+    if (camStopBtn) camStopBtn.addEventListener('click', stopAllCameraScanners);
+    if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+            outboundScanCart = [];
+            renderDispatchManifest();
+            setScanFeedback('dispatch-scan-feedback', 'Outbound scan list cleared.', '');
+        });
+    }
+    if (dispatchForm) dispatchForm.addEventListener('submit', handleConfirmDispatch);
+
+    if (filterActiveBtn && filterAllBtn) {
+        filterActiveBtn.addEventListener('click', () => {
+            dispatchListFilter = 'active';
+            filterActiveBtn.classList.add('active');
+            filterAllBtn.classList.remove('active');
+            renderDispatchesList();
+        });
+        filterAllBtn.addEventListener('click', () => {
+            dispatchListFilter = 'all';
+            filterAllBtn.classList.add('active');
+            filterActiveBtn.classList.remove('active');
+            renderDispatchesList();
+        });
+    }
+
+    if (printAllLabelsBtn) {
+        printAllLabelsBtn.addEventListener('click', () => {
+            const activeAssets = state.assets.filter(a => a.status !== 'Retired');
+            if (activeAssets.length === 0) {
+                alert('No active assets available to print QR labels.');
+                return;
+            }
+            printQRLabels(activeAssets);
+        });
+    }
+
+    // Return Check-In Modal listeners
+    const retInput = document.getElementById('return-scan-input');
+    const retSubmit = document.getElementById('btn-return-scan-submit');
+    const retCamToggle = document.getElementById('btn-return-camera-toggle');
+    const retCamStop = document.getElementById('btn-return-camera-stop');
+    const retCloseX = document.getElementById('btn-close-return-modal');
+    const retDone = document.getElementById('btn-return-done');
+    const retMarkAll = document.getElementById('btn-return-mark-all');
+    const retPrint = document.getElementById('btn-return-print-challan');
+
+    if (retInput) {
+        retInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const val = retInput.value.trim();
+                if (val) {
+                    handleReturnScanCode(val);
+                    retInput.value = '';
+                }
+            }
+        });
+    }
+    if (retSubmit && retInput) {
+        retSubmit.addEventListener('click', () => {
+            const val = retInput.value.trim();
+            if (val) {
+                handleReturnScanCode(val);
+                retInput.value = '';
+                retInput.focus();
+            }
+        });
+    }
+    if (retCamToggle) retCamToggle.addEventListener('click', () => startCameraScanner('return'));
+    if (retCamStop) retCamStop.addEventListener('click', stopAllCameraScanners);
+
+    const closeReturnModal = async () => {
+        await stopAllCameraScanners();
+        closeModal('return-scan-modal');
+    };
+    if (retCloseX) retCloseX.addEventListener('click', closeReturnModal);
+    if (retDone) retDone.addEventListener('click', closeReturnModal);
+
+    if (retMarkAll) {
+        retMarkAll.addEventListener('click', () => {
+            const dspId = document.getElementById('return-dispatch-id').value;
+            markAllDispatchItemsReturned(dspId);
+        });
+    }
+    if (retPrint) {
+        retPrint.addEventListener('click', () => {
+            const dspId = document.getElementById('return-dispatch-id').value;
+            printDispatchChallan(dspId);
+        });
+    }
+}
+
+function setScanFeedback(elId, msg, type) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    el.textContent = msg;
+    el.className = 'scan-feedback-line' + (type ? ' ' + type : '');
+}
+
+// ================= OUTBOUND DISPATCH CHECK-OUT LOGIC =================
+function handleDispatchScanCode(rawCode) {
+    const asset = findAssetByBarcode(rawCode);
+    if (!asset) {
+        playScanBeep(false);
+        setScanFeedback('dispatch-scan-feedback', `❌ Not found in database: "${rawCode}"`, 'err');
+        return;
+    }
+    if (asset.status === 'Retired') {
+        playScanBeep(false);
+        setScanFeedback('dispatch-scan-feedback', `⚠️ Cannot dispatch Retired asset: ${asset.tag} (${asset.name})`, 'err');
+        return;
+    }
+    if (asset.status === 'Dispatched') {
+        playScanBeep(false);
+        setScanFeedback('dispatch-scan-feedback', `⚠️ Already Out on Dispatch: ${asset.tag} (${asset.name})`, 'err');
+        return;
+    }
+    if (outboundScanCart.includes(asset.id)) {
+        playScanBeep(false);
+        setScanFeedback('dispatch-scan-feedback', `⚠️ Already scanned into this dispatch list: ${asset.tag}`, 'err');
+        return;
+    }
+
+    outboundScanCart.unshift(asset.id);
+    playScanBeep(true);
+    setScanFeedback('dispatch-scan-feedback', `✅ Scanned & Added: ${asset.tag} — ${asset.name}`, 'ok');
+    renderDispatchManifest();
+}
+
+window.removeFromDispatchCart = function(assetId) {
+    outboundScanCart = outboundScanCart.filter(id => id !== assetId);
+    renderDispatchManifest();
+};
+
+function renderDispatchManifest() {
+    const list = document.getElementById('dispatch-manifest-list');
+    const countBadge = document.getElementById('dispatch-cart-count');
+    if (countBadge) {
+        countBadge.textContent = `${outboundScanCart.length} ${outboundScanCart.length === 1 ? 'item' : 'items'} scanned`;
+    }
+    if (!list) return;
+
+    if (outboundScanCart.length === 0) {
+        list.innerHTML = `<div class="empty-state" style="padding: 18px;"><p style="font-size: 12.5px; color: var(--text-muted);">No items scanned yet. Scan items as they leave the storage house.</p></div>`;
+        return;
+    }
+
+    list.innerHTML = '';
+    outboundScanCart.forEach((assetId, idx) => {
+        const asset = state.assets.find(a => a.id === assetId);
+        if (!asset) return;
+        const row = document.createElement('div');
+        row.className = 'manifest-item-row';
+        row.innerHTML = `
+            <div style="min-width: 0;">
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <span style="font-size:11px; color:var(--text-muted); font-family:monospace;">#${outboundScanCart.length - idx}</span>
+                    <span class="asset-tag-pill">${escapeHtml(asset.tag)}</span>
+                    <strong style="font-size:13px; color:var(--text-primary);">${escapeHtml(asset.name)}</strong>
+                </div>
+                <div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;">
+                    ${escapeHtml(asset.category)} • SN: ${escapeHtml(asset.serial || 'N/A')} ${asset.assignedUser ? '• User: ' + escapeHtml(asset.assignedUser) : ''}
+                </div>
+            </div>
+            <button type="button" class="btn-remove-attachment" onclick="removeFromDispatchCart('${escapeHtml(asset.id)}')" title="Remove from list">&times;</button>
+        `;
+        list.appendChild(row);
+    });
+}
+
+function handleConfirmDispatch(e) {
+    e.preventDefault();
+    if (!state.isAdmin) return;
+    if (outboundScanCart.length === 0) {
+        alert('Please scan or add at least one product before confirming dispatch.');
+        return;
+    }
+
+    const eventName = document.getElementById('dispatch-event').value.trim();
+    const handler = document.getElementById('dispatch-handler').value.trim();
+    const phone = document.getElementById('dispatch-phone').value.trim();
+    const expectedReturn = document.getElementById('dispatch-return-date').value;
+    const notes = document.getElementById('dispatch-notes').value.trim();
+
+    const todayCompact = new Date().toISOString().split('T')[0].replace(/-/g, '');
+    const seqNum = String((state.dispatches || []).length + 1).padStart(3, '0');
+    const challanNo = `DSP-${todayCompact}-${seqNum}`;
+
+    const dispatchItems = [];
+    outboundScanCart.forEach(assetId => {
+        const asset = state.assets.find(a => a.id === assetId);
+        if (!asset) return;
+        dispatchItems.push({
+            assetId: asset.id,
+            tag: asset.tag,
+            name: asset.name,
+            serial: asset.serial || '',
+            category: asset.category || '',
+            previousStatus: asset.status,
+            returned: false,
+            returnedAt: null
+        });
+        asset.status = 'Dispatched';
+        asset.activeDispatchId = challanNo;
+    });
+
+    const newDispatch = {
+        id: challanNo,
+        createdAt: new Date().toISOString(),
+        eventName,
+        handler,
+        phone,
+        expectedReturn,
+        notes,
+        status: 'Out', // 'Out', 'Partial Return', 'Returned'
+        operator: `IT Admin (${state.role.toUpperCase()})`,
+        items: dispatchItems
+    };
+
+    if (!Array.isArray(state.dispatches)) state.dispatches = [];
+    state.dispatches.unshift(newDispatch);
+
+    logTransaction(
+        'Status Change',
+        challanNo,
+        `${dispatchItems.length} Dispatched Item(s)`,
+        `Storage House Check-Out to "${eventName}" via ${handler}. Tags: ${dispatchItems.map(i => i.tag).join(', ')}`
+    );
+
+    outboundScanCart = [];
+    document.getElementById('dispatch-form').reset();
+    stopAllCameraScanners();
+    saveState();
+    renderAll();
+
+    setScanFeedback('dispatch-scan-feedback', `🚀 Dispatch ${challanNo} issued for ${dispatchItems.length} item(s)!`, 'ok');
+    if (confirm(`Dispatch Challan ${challanNo} confirmed (${dispatchItems.length} items marked Dispatched).\n\nWould you like to print the Gate Pass / Delivery Challan now?`)) {
+        printDispatchChallan(challanNo);
+    }
+}
+
+// ================= ACTIVE DISPATCHES & RETURN RECONCILIATION =================
+function renderDispatchTab() {
+    renderDispatchManifest();
+    renderDispatchesList();
+}
+
+function renderDispatchesList() {
+    const container = document.getElementById('dispatch-list-container');
+    if (!container) return;
+
+    const allDispatches = Array.isArray(state.dispatches) ? state.dispatches : [];
+    const list = dispatchListFilter === 'active'
+        ? allDispatches.filter(d => d.status !== 'Returned')
+        : allDispatches;
+
+    if (list.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state" style="padding: 36px 20px;">
+                <div class="empty-state-icon">🚚</div>
+                <h3>${dispatchListFilter === 'active' ? 'No Active Dispatches Out' : 'No Dispatch History Yet'}</h3>
+                <p style="font-size: 13px;">Scan products leaving the storage house on the left panel to issue a tracked Gate Pass.</p>
+            </div>`;
+        return;
+    }
+
+    container.innerHTML = '';
+    list.forEach(dsp => {
+        const total = dsp.items.length;
+        const returnedCount = dsp.items.filter(i => i.returned).length;
+        const missingCount = total - returnedCount;
+        const pct = total > 0 ? Math.round((returnedCount / total) * 100) : 0;
+
+        let badgeClass = 'status-dispatched';
+        let badgeLabel = 'OUT ON EVENT';
+        if (dsp.status === 'Returned') {
+            badgeClass = 'status-available';
+            badgeLabel = 'ALL RETURNED';
+        } else if (dsp.status === 'Partial Return') {
+            badgeClass = 'status-maintenance';
+            badgeLabel = `PARTIAL (${missingCount} OUT)`;
+        }
+
+        const safeDspId = escapeHtml(dsp.id);
+        const dateStr = new Date(dsp.createdAt).toLocaleString();
+        const card = document.createElement('div');
+        card.className = 'dispatch-card';
+
+        card.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                <div>
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <span class="asset-tag-pill">${safeDspId}</span>
+                        <strong style="font-size:14.5px; color:var(--text-primary);">${escapeHtml(dsp.eventName)}</strong>
+                    </div>
+                    <div style="font-size:12px; color:var(--text-secondary); margin-top:4px;">
+                        Receiver: <strong>${escapeHtml(dsp.handler)}</strong>${dsp.phone ? ' (' + escapeHtml(dsp.phone) + ')' : ''} • Dispatched: ${escapeHtml(dateStr)}
+                    </div>
+                    ${dsp.expectedReturn ? `<div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">Expected Return: <strong>${escapeHtml(dsp.expectedReturn)}</strong>${dsp.notes ? ' • ' + escapeHtml(dsp.notes) : ''}</div>` : (dsp.notes ? `<div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">Notes: ${escapeHtml(dsp.notes)}</div>` : '')}
+                </div>
+                <span class="status-badge ${badgeClass}" style="flex-shrink:0;">${badgeLabel}</span>
+            </div>
+
+            <div>
+                <div style="display:flex; justify-content:space-between; font-size:11.5px; color:var(--text-secondary); margin-bottom:4px;">
+                    <span>Returned: <strong>${returnedCount} / ${total}</strong></span>
+                    <span style="color:${missingCount > 0 ? 'var(--color-danger)' : 'var(--color-success)'}; font-weight:600;">
+                        ${missingCount > 0 ? missingCount + ' still out / missing' : '✓ Reconciled'}
+                    </span>
+                </div>
+                <div class="kpi-progress-track" style="margin-top:0; height:6px;">
+                    <div class="kpi-progress-fill" style="width:${pct}%;"></div>
+                </div>
+            </div>
+
+            <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; padding-top:4px; border-top:1px dashed var(--border-color);">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="printDispatchChallan('${safeDspId}')">🖨️ Print Challan</button>
+                <button type="button" class="btn ${missingCount > 0 ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="openReturnScanModal('${safeDspId}')">
+                    ${missingCount > 0 ? '📥 Check-In / Return Scan' : '🔎 View Items'}
+                </button>
+            </div>
+        `;
+        container.appendChild(card);
+    });
+}
+
+window.openReturnScanModal = function(dispatchId) {
+    const dsp = (state.dispatches || []).find(d => d.id === dispatchId);
+    if (!dsp) return;
+
+    document.getElementById('return-dispatch-id').value = dsp.id;
+    document.getElementById('return-modal-title').textContent = `📥 Return Check-In — ${dsp.id}`;
+    document.getElementById('return-modal-subtitle').textContent = `${dsp.eventName} • Receiver: ${dsp.handler}`;
+    setScanFeedback('return-scan-feedback', 'Scan returning items with USB scanner or Camera — missing items stay red.', '');
+
+    renderReturnChecklist(dsp);
+    openModal('return-scan-modal');
+
+    const retInput = document.getElementById('return-scan-input');
+    if (retInput && state.isAdmin) setTimeout(() => retInput.focus(), 120);
+};
+
+function renderReturnChecklist(dsp) {
+    const container = document.getElementById('return-items-checklist');
+    const progText = document.getElementById('return-progress-text');
+    const missBadge = document.getElementById('return-missing-badge');
+    const progBar = document.getElementById('return-progress-bar');
+    const markAllBtn = document.getElementById('btn-return-mark-all');
+
+    const total = dsp.items.length;
+    const returnedCount = dsp.items.filter(i => i.returned).length;
+    const missingCount = total - returnedCount;
+    const pct = total > 0 ? Math.round((returnedCount / total) * 100) : 0;
+
+    if (progText) progText.textContent = `${returnedCount} of ${total} items returned`;
+    if (progBar) progBar.style.width = `${pct}%`;
+    if (missBadge) {
+        if (missingCount > 0) {
+            missBadge.className = 'warranty-badge warranty-expired';
+            missBadge.textContent = `${missingCount} Missing / Still Out`;
+        } else {
+            missBadge.className = 'warranty-badge warranty-active';
+            missBadge.textContent = '✓ All Returned';
+        }
+    }
+    if (markAllBtn) {
+        markAllBtn.style.display = (state.isAdmin && missingCount > 0) ? 'inline-flex' : 'none';
+    }
+
+    if (!container) return;
+    container.innerHTML = '';
+
+    // Show missing items first so storekeeper sees them immediately
+    const sortedItems = [...dsp.items].sort((a, b) => Number(a.returned) - Number(b.returned));
+    sortedItems.forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'return-item-row ' + (item.returned ? 'returned' : 'missing');
+        const safeDspId = escapeHtml(dsp.id);
+        const safeTag = escapeHtml(item.tag);
+
+        row.innerHTML = `
+            <div>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="asset-tag-pill">${safeTag}</span>
+                    <strong style="font-size:13px; color:var(--text-primary);">${escapeHtml(item.name)}</strong>
+                </div>
+                <div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;">
+                    ${item.returned ? '✓ Returned at ' + escapeHtml(new Date(item.returnedAt).toLocaleString()) : '⚠️ Not yet scanned back into storage'}
+                </div>
+            </div>
+            <div>
+                ${item.returned
+                    ? '<span class="warranty-badge warranty-active">✓ Returned</span>'
+                    : (state.isAdmin
+                        ? `<button type="button" class="btn btn-primary btn-sm" onclick="checkInSingleDispatchItem('${safeDspId}', '${safeTag}')">✓ Check In</button>`
+                        : '<span class="warranty-badge warranty-expired">OUT</span>')}
+            </div>
+        `;
+        container.appendChild(row);
+    });
+}
+
+function handleReturnScanCode(rawCode) {
+    const dspId = document.getElementById('return-dispatch-id').value;
+    const code = (rawCode || '').trim().toUpperCase();
+    const dsp = (state.dispatches || []).find(d => d.id === dspId);
+    if (!dsp) return;
+
+    const item = dsp.items.find(
+        i => (i.tag || '').toUpperCase() === code || (i.serial && i.serial.toUpperCase() === code)
+    );
+    if (!item) {
+        playScanBeep(false);
+        setScanFeedback('return-scan-feedback', `❌ Item "${rawCode}" is NOT part of dispatch ${dsp.id}!`, 'err');
+        return;
+    }
+    if (item.returned) {
+        playScanBeep(false);
+        setScanFeedback('return-scan-feedback', `⚠️ Already checked in: ${item.tag} (${item.name})`, 'err');
+        return;
+    }
+
+    checkInSingleDispatchItem(dsp.id, item.tag);
+}
+
+window.checkInSingleDispatchItem = function(dispatchId, assetTag) {
+    if (!state.isAdmin) return;
+    const dsp = (state.dispatches || []).find(d => d.id === dispatchId);
+    if (!dsp) return;
+
+    const item = dsp.items.find(i => i.tag === assetTag);
+    if (!item || item.returned) return;
+
+    item.returned = true;
+    item.returnedAt = new Date().toISOString();
+
+    const asset = state.assets.find(a => a.id === item.assetId || a.tag === item.tag);
+    if (asset) {
+        asset.status = asset.assignedUser ? 'Assigned' : 'Available';
+        delete asset.activeDispatchId;
+    }
+
+    const remaining = dsp.items.filter(i => !i.returned).length;
+    dsp.status = remaining === 0 ? 'Returned' : 'Partial Return';
+
+    playScanBeep(true);
+    setScanFeedback('return-scan-feedback', `✅ Checked In: ${item.tag} — ${item.name} (${remaining} remaining)`, 'ok');
+
+    logTransaction('Return', item.tag, item.name, `Scanned back into storage from dispatch ${dsp.id} (${dsp.eventName}).`);
+    saveState();
+    renderAll();
+    renderReturnChecklist(dsp);
+};
+
+function markAllDispatchItemsReturned(dispatchId) {
+    if (!state.isAdmin) return;
+    const dsp = (state.dispatches || []).find(d => d.id === dispatchId);
+    if (!dsp) return;
+    const missing = dsp.items.filter(i => !i.returned);
+    if (missing.length === 0) return;
+
+    if (!confirm(`Confirm all ${missing.length} remaining item(s) have safely returned to storage?`)) return;
+
+    const now = new Date().toISOString();
+    missing.forEach(item => {
+        item.returned = true;
+        item.returnedAt = now;
+        const asset = state.assets.find(a => a.id === item.assetId || a.tag === item.tag);
+        if (asset) {
+            asset.status = asset.assignedUser ? 'Assigned' : 'Available';
+            delete asset.activeDispatchId;
+        }
+    });
+    dsp.status = 'Returned';
+    playScanBeep(true);
+    logTransaction('Return', dsp.id, `${missing.length} Returned Item(s)`, `All items from dispatch "${dsp.eventName}" checked back into storage.`);
+    saveState();
+    renderAll();
+    renderReturnChecklist(dsp);
+}
+
+// ================= PRINTABLE STORAGE DELIVERY CHALLAN / GATE PASS =================
+window.printDispatchChallan = function(dispatchId) {
+    const dsp = (state.dispatches || []).find(d => d.id === dispatchId);
+    if (!dsp) return;
+
+    const logoSrc = localStorage.getItem('ims_custom_logo') || `${window.location.origin}/image/IMS-Logo-C.png`;
+    const dateStr = new Date(dsp.createdAt).toLocaleString();
+    const rowsHtml = dsp.items.map((item, idx) => `
+        <tr>
+            <td style="text-align:center;">${idx + 1}</td>
+            <td><strong>${escapeHtml(item.tag)}</strong></td>
+            <td>${escapeHtml(item.name)}</td>
+            <td>${escapeHtml(item.category || '-')}</td>
+            <td>${escapeHtml(item.serial || 'N/A')}</td>
+            <td style="text-align:center; font-weight:700; color:${item.returned ? '#059669' : '#dc2626'};">
+                ${item.returned ? 'RETURNED' : 'OUT'}
+            </td>
+        </tr>
+    `).join('');
+
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Storage Dispatch Challan - ${escapeHtml(dsp.id)}</title>
+<style>
+    body { font-family: 'Segoe UI', Arial, sans-serif; color: #111827; padding: 28px 36px; max-width: 860px; margin: 0 auto; }
+    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #ec2028; padding-bottom: 14px; margin-bottom: 20px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand img { height: 48px; }
+    .brand h1 { margin: 0; font-size: 19px; }
+    .brand p { margin: 2px 0 0; font-size: 11.5px; color: #4b5563; text-transform: uppercase; letter-spacing: 0.6px; }
+    .meta { text-align: right; font-size: 12.5px; }
+    .meta strong { color: #ec2028; font-size: 15px; display: block; }
+    .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; background: #f9fafb; border: 1px solid #d1d5db; padding: 12px 16px; border-radius: 6px; font-size: 13px; margin-bottom: 18px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th { background: #111827; color: #fff; padding: 8px 10px; text-align: left; }
+    td { padding: 8px 10px; border: 1px solid #d1d5db; }
+    .sig-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 28px; margin-top: 56px; text-align: center; }
+    .sig-box { border-top: 1px solid #374151; padding-top: 8px; font-size: 12px; }
+    .sig-box small { display: block; color: #6b7280; font-size: 11px; }
+    @media print { body { padding: 12px; } .no-print { display: none; } }
+</style>
+</head>
+<body>
+    <div class="header">
+        <div class="brand">
+            <img src="${logoSrc}" alt="IMS Logo" onerror="this.style.display='none'">
+            <div>
+                <h1>Integrated Marketing Services Ltd.</h1>
+                <p>Storage House Delivery Challan &amp; Equipment Gate Pass</p>
+            </div>
+        </div>
+        <div class="meta">
+            <strong>${escapeHtml(dsp.id)}</strong>
+            Issued: ${escapeHtml(dateStr)}<br>
+            Total Items: <b>${dsp.items.length}</b>
+        </div>
+    </div>
+
+    <div class="info-grid">
+        <div><strong>Event / Destination:</strong> ${escapeHtml(dsp.eventName)}</div>
+        <div><strong>Receiver / Handler:</strong> ${escapeHtml(dsp.handler)} ${dsp.phone ? '(' + escapeHtml(dsp.phone) + ')' : ''}</div>
+        <div><strong>Expected Return:</strong> ${escapeHtml(dsp.expectedReturn || 'N/A')}</div>
+        <div><strong>Vehicle / Notes:</strong> ${escapeHtml(dsp.notes || 'N/A')}</div>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th style="width:40px; text-align:center;">#</th>
+                <th>Asset Tag</th>
+                <th>Equipment Name</th>
+                <th>Category</th>
+                <th>Serial No.</th>
+                <th style="text-align:center;">Status</th>
+            </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+    </table>
+
+    <div class="sig-grid">
+        <div class="sig-box"><strong>Storekeeper / IT</strong><small>Dispatched By</small></div>
+        <div class="sig-box"><strong>${escapeHtml(dsp.handler)}</strong><small>Receiver / Driver Signature</small></div>
+        <div class="sig-box"><strong>Security / Gate Check</strong><small>Verified Out / Verified In</small></div>
+    </div>
+
+    <div class="no-print" style="margin-top:28px; text-align:center;">
+        <button onclick="window.print()" style="padding:10px 22px; background:#ec2028; color:#fff; border:none; border-radius:6px; font-weight:600; cursor:pointer; font-size:14px;">🖨️ Print / Save Challan PDF</button>
+    </div>
+</body>
+</html>`;
+
+    const win = window.open('', '_blank', 'width=920,height=760');
+    if (win) {
+        win.document.open();
+        win.document.write(html);
+        win.document.close();
+        win.focus();
+    } else {
+        alert('Popup blocked! Please allow popups to print the Delivery Challan.');
+    }
+};
+
+// ================= QR STICKER LABEL GENERATOR & BULK PRINTER =================
+function generateQRCodeImgTag(text) {
+    if (typeof qrcode === 'undefined') {
+        return `<div style="width:68px;height:68px;border:1px solid #000;display:flex;align-items:center;justify-content:center;font-size:9px;">QR</div>`;
+    }
+    const qr = qrcode(0, 'M');
+    qr.addData(text);
+    qr.make();
+    return qr.createSvgTag({ cellSize: 3, margin: 1, scalable: true });
+}
+
+window.printQRLabels = function(assetsList) {
+    if (!assetsList || assetsList.length === 0) return;
+
+    const labelsHtml = assetsList.map(asset => {
+        const svg = generateQRCodeImgTag(asset.tag || asset.id);
+        return `
+            <div class="qr-sticker">
+                <div class="qr-code-box">${svg}</div>
+                <div class="qr-info">
+                    <div class="qr-company">IMS ASSET TAG</div>
+                    <div class="qr-tag">${escapeHtml(asset.tag)}</div>
+                    <div class="qr-name">${escapeHtml(asset.name)}</div>
+                    <div class="qr-meta">${escapeHtml(asset.category || '')}${asset.serial ? ' • ' + escapeHtml(asset.serial) : ''}</div>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>IMS QR Asset Sticker Labels (${assetsList.length})</title>
+<style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; margin: 0; padding: 16px; color: #111827; background: #f3f4f6; }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #111827; color: #fff; padding: 12px 18px; border-radius: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+    .toolbar button { padding: 8px 14px; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px; }
+    .btn-print { background: #ec2028; color: #fff; }
+    .btn-mode { background: #374151; color: #fff; }
+    .btn-mode.active { background: #06b6d4; color: #080c14; }
+
+    /* Mode 1: A4 Sticker Sheet Grid (3 columns) */
+    .sheet { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; background: #fff; padding: 14px; border-radius: 8px; }
+    .qr-sticker { border: 1px dashed #9ca3af; border-radius: 6px; padding: 8px; display: flex; align-items: center; gap: 10px; background: #fff; page-break-inside: avoid; }
+    .qr-code-box { width: 64px; height: 64px; flex-shrink: 0; }
+    .qr-code-box svg { width: 100%; height: 100%; display: block; }
+    .qr-info { min-width: 0; overflow: hidden; }
+    .qr-company { font-size: 8px; font-weight: 800; color: #ec2028; letter-spacing: 0.8px; }
+    .qr-tag { font-family: monospace; font-size: 14px; font-weight: 800; color: #111827; margin: 2px 0; }
+    .qr-name { font-size: 11px; font-weight: 600; color: #1f2937; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .qr-meta { font-size: 9px; color: #6b7280; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+
+    /* Mode 2: Thermal Label Printer (50mm x 30mm per page) */
+    body.thermal-mode .sheet { display: block; background: transparent; padding: 0; }
+    body.thermal-mode .qr-sticker { width: 50mm; height: 30mm; margin: 0 auto 8px; border: 1px solid #d1d5db; padding: 2mm; gap: 2mm; page-break-after: always; }
+    body.thermal-mode .qr-code-box { width: 22mm; height: 22mm; }
+    body.thermal-mode .qr-tag { font-size: 11px; }
+    body.thermal-mode .qr-name { font-size: 9px; }
+
+    @media print {
+        body { padding: 0; background: #fff; }
+        .toolbar { display: none; }
+        .sheet { padding: 0; border-radius: 0; }
+        body.thermal-mode .qr-sticker { margin: 0; border: none; }
+    }
+</style>
+</head>
+<body>
+    <div class="toolbar">
+        <div><strong>IMS QR Asset Labels</strong> — ${assetsList.length} sticker(s) ready to print &amp; scan</div>
+        <div style="display:flex; gap:8px;">
+            <button class="btn-mode active" id="m-a4" onclick="document.body.classList.remove('thermal-mode'); this.classList.add('active'); document.getElementById('m-th').classList.remove('active');">📄 A4 Sticker Sheet</button>
+            <button class="btn-mode" id="m-th" onclick="document.body.classList.add('thermal-mode'); this.classList.add('active'); document.getElementById('m-a4').classList.remove('active');">🏷️ Thermal 50×30mm</button>
+            <button class="btn-print" onclick="window.print()">🖨️ Print Labels</button>
+        </div>
+    </div>
+    <div class="sheet">${labelsHtml}</div>
+</body>
+</html>`;
+
+    const win = window.open('', '_blank', 'width=940,height=760');
+    if (win) {
+        win.document.open();
+        win.document.write(html);
+        win.document.close();
+        win.focus();
+    } else {
+        alert('Popup blocked! Please allow popups for this site to print QR labels.');
+    }
+};

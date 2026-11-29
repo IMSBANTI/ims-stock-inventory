@@ -1842,3 +1842,154 @@ body {
 .category-row-item:last-child {
     border-bottom: none;
 }
+
+
+/* ================= STORAGE DISPATCH & SCANNER STYLES ================= */
+
+.status-dispatched {
+    background: rgba(6, 182, 212, 0.14);
+    color: #06b6d4;
+    border: 1px solid rgba(6, 182, 212, 0.35);
+}
+
+.health-pill-info {
+    background: rgba(6, 182, 212, 0.12);
+    color: #06b6d4;
+    border-color: rgba(6, 182, 212, 0.28);
+}
+.health-pill-info:hover {
+    background: rgba(6, 182, 212, 0.22);
+}
+
+.dispatch-grid {
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    gap: 20px;
+    align-items: start;
+}
+
+@media (max-width: 1024px) {
+    .dispatch-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.scan-desk-box {
+    background: var(--bg-input);
+    border: 1.5px dashed rgba(6, 182, 212, 0.45);
+    border-radius: var(--radius-md);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.scan-input-bar {
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+}
+
+.scan-input-bar .form-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: monospace;
+    font-weight: 600;
+}
+
+.scan-feedback-line {
+    font-size: 12px;
+    color: var(--text-secondary);
+    min-height: 18px;
+}
+.scan-feedback-line.ok {
+    color: var(--color-success);
+    font-weight: 600;
+}
+.scan-feedback-line.err {
+    color: var(--color-danger);
+    font-weight: 600;
+}
+
+.camera-reader-box {
+    background: #000;
+    border-radius: var(--radius-sm);
+    padding: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+}
+
+.scan-manifest-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 240px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.manifest-item-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 9px 12px;
+}
+
+.dispatch-card {
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: border-color var(--transition-fast);
+}
+
+.dispatch-card:hover {
+    border-color: rgba(6, 182, 212, 0.45);
+}
+
+.return-progress-box {
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 12px 14px;
+}
+
+.return-item-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-color);
+    background: var(--bg-input);
+}
+
+.return-item-row.returned {
+    border-color: rgba(16, 185, 129, 0.35);
+    background: rgba(16, 185, 129, 0.08);
+}
+
+.return-item-row.missing {
+    border-color: rgba(239, 68, 68, 0.35);
+    background: rgba(239, 68, 68, 0.06);
+}
+
+@media (max-width: 640px) {
+    .scan-input-bar {
+        flex-wrap: wrap;
+    }
+    .scan-input-bar .form-input {
+        width: 100%;
+    }
+    .scan-input-bar .btn {
+        flex: 1 1 110px;
+    }
+}

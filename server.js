@@ -272,7 +272,7 @@ app.post('/api/auth/change-password', requireAdmin, async (req, res) => {
 });
 
 // API: Get complete state from Neon PostgreSQL (Protected, NEVER leaks passwords)
-const ALLOWED_STATE_KEYS = ['assets', 'vendors', 'employees', 'maintenance', 'transactions', 'categories', 'departments'];
+const ALLOWED_STATE_KEYS = ['assets', 'vendors', 'employees', 'maintenance', 'transactions', 'categories', 'departments', 'dispatches'];
 
 app.get('/api/db/state', requireAuth, async (req, res) => {
     if (!pool) {

@@ -1,0 +1,21 @@
+{
+  "name": "IMS IT Asset & Storage Inventory",
+  "short_name": "IMS Inventory",
+  "description": "IT Asset Manager, QR Barcode Scanner, and Storage House Dispatch System for Integrated Marketing Services Ltd.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#080c14",
+  "theme_color": "#ec2028",
+  "icons": [
+    {
+      "src": "/image/IMS-Logo-C.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/image/IMS-Logo-C.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

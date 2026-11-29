@@ -4,10 +4,19 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>IMS IT Asset & Inventory Manager</title>
-    <meta name="description" content="Office inventory and assignment tracker for IMS. Manage computers, laptops, accessories, parts replacements, and vendors.">
+    <meta name="description" content="Office inventory, QR scanner, and storage dispatch tracker for IMS.">
+    <meta name="theme-color" content="#ec2028">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/png" href="image/IMS-Logo-C.png">
     <link rel="stylesheet" href="styles.css">
     <!-- Chart.js for data visualization -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Lightweight QR Generator (for stick-on asset labels) -->
+    <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+    <!-- Phone Camera QR & Barcode Scanner -->
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
 
@@ -66,6 +75,10 @@
                     <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path></svg>
                     Inventory Grid
                 </button>
+                <button class="tab-btn" data-tab="dispatch-tab">
+                    <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2m0 10v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 12h10"></path></svg>
+                    Storage Dispatch
+                </button>
                 <button class="tab-btn" data-tab="vendors-tab">
                     <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
                     Vendors
@@ -114,6 +127,10 @@
                             <span class="pill-dot"></span>
                             <span id="pill-available-text">0 Ready in Stock</span>
                         </button>
+                        <button type="button" class="health-pill health-pill-info" id="pill-dispatched-stock" title="Click to open Storage House Dispatch">
+                            <span class="pill-dot"></span>
+                            <span id="pill-dispatched-text">0 Out on Dispatch</span>
+                        </button>
                         <button type="button" class="health-pill health-pill-warning" id="pill-warranty-alerts" title="Click to review warranty alerts">
                             <span class="pill-dot"></span>
                             <span id="pill-warranty-text">0 Warranty Alerts</span>
@@ -121,6 +138,10 @@
                     </div>
                 </div>
                 <div class="dash-hero-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="dash-quick-dispatch-btn" style="padding: 8px 14px;">
+                        <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2m0 10v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 12h10"></path></svg>
+                        Scan / Dispatch
+                    </button>
                     <button type="button" class="btn btn-secondary btn-sm" id="dash-quick-export-btn" style="padding: 8px 14px;">
                         <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                         Export CSV
@@ -287,6 +308,7 @@
                         <option value="all">All Statuses</option>
                         <option value="Available">Available</option>
                         <option value="Assigned">Assigned</option>
+                        <option value="Dispatched">Dispatched (Out)</option>
                         <option value="Maintenance">Maintenance</option>
                         <option value="Retired">Retired</option>
                     </select>
@@ -309,6 +331,9 @@
 
                 <!-- Export/Import & Adding Controls -->
                 <div class="action-btn-cluster">
+                    <button class="btn btn-secondary" id="print-bulk-qr-btn" title="Print stick-on QR labels for currently visible assets">
+                        🏷️ QR Labels
+                    </button>
                     <button class="btn btn-secondary" id="export-csv-btn" title="Export current inventory list to CSV">
                         <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                         Export CSV
@@ -367,6 +392,106 @@
                         <button class="btn btn-secondary btn-sm" id="btn-page-prev" style="height: 32px; padding: 0 10px;">&laquo; Prev</button>
                         <div id="pagination-pages-container" style="display: flex; gap: 4px;"></div>
                         <button class="btn btn-secondary btn-sm" id="btn-page-next" style="height: 32px; padding: 0 10px;">Next &raquo;</button>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- ================= STORAGE DISPATCH & SCANNER TAB ================= -->
+        <main class="tab-content" id="dispatch-tab">
+            <!-- Top Info & Mode Strip -->
+            <section class="dash-hero-strip">
+                <div class="dash-hero-left">
+                    <div class="dash-hero-title-row">
+                        <h2>Storage House Dispatch &amp; Barcode Scanner</h2>
+                        <span class="dash-live-dot" style="background: #06b6d4; box-shadow: 0 0 0 4px rgba(6, 182, 212, 0.2);"></span>
+                    </div>
+                    <p class="dash-hero-subtitle">Scan equipment leaving or returning to the storage house using a USB barcode scanner or your phone camera.</p>
+                </div>
+                <div class="dash-hero-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-dispatch-print-labels" style="padding: 8px 14px;">
+                        🏷️ Print All QR Labels
+                    </button>
+                </div>
+            </section>
+
+            <section class="dispatch-grid">
+                <!-- Left Panel: Outbound Check-Out / Gate Pass Scanner (Admin) -->
+                <div class="card-chart admin-only" id="dispatch-checkout-card" style="min-height: auto;">
+                    <div class="card-title">
+                        <span>📦 New Storage Check-Out (Dispatch)</span>
+                        <span class="card-title-hint" id="dispatch-cart-count">0 items scanned</span>
+                    </div>
+
+                    <!-- USB Scanner + Phone Camera Scan Bar -->
+                    <div class="scan-desk-box">
+                        <label class="form-label" for="dispatch-scan-input" style="font-weight: 600; color: var(--text-primary);">
+                            Scan Asset Barcode / QR Code (USB Scanner or Phone Camera)
+                        </label>
+                        <div class="scan-input-bar">
+                            <input type="text" id="dispatch-scan-input" class="form-input" placeholder="Click here &amp; pull USB scanner trigger, or type Tag + Enter..." autocomplete="off">
+                            <button type="button" class="btn btn-primary" id="btn-dispatch-scan-add" style="flex-shrink: 0;">Add</button>
+                            <button type="button" class="btn btn-secondary" id="btn-dispatch-camera-toggle" style="flex-shrink: 0;">📷 Phone Camera</button>
+                        </div>
+                        <div id="dispatch-scan-feedback" class="scan-feedback-line">Ready to scan. Point your USB scanner or click Phone Camera.</div>
+                        <!-- Live Camera Reader Container -->
+                        <div id="dispatch-camera-wrapper" class="camera-reader-box" style="display: none;">
+                            <div id="dispatch-camera-reader" style="width: 100%;"></div>
+                            <button type="button" class="btn btn-danger btn-sm" id="btn-dispatch-camera-stop" style="margin-top: 8px; width: 100%;">Stop Camera</button>
+                        </div>
+                    </div>
+
+                    <!-- Scanned Outbound Manifest -->
+                    <div class="scan-manifest-list" id="dispatch-manifest-list">
+                        <div class="empty-state" style="padding: 20px;">
+                            <p style="font-size: 12.5px; color: var(--text-muted);">No items scanned yet. Scan items as they leave the storage house.</p>
+                        </div>
+                    </div>
+
+                    <!-- Dispatch Gate Pass Metadata Form -->
+                    <form id="dispatch-form" style="border-top: 1px solid var(--border-color); padding-top: 14px;">
+                        <div class="form-group-row">
+                            <div class="form-group" style="margin-bottom: 12px;">
+                                <label class="form-label" for="dispatch-event">Event / Destination *</label>
+                                <input type="text" id="dispatch-event" class="form-input" placeholder="e.g. GP Event — ICCB Hall 2" required>
+                            </div>
+                            <div class="form-group" style="margin-bottom: 12px;">
+                                <label class="form-label" for="dispatch-handler">Receiver / Handler Name *</label>
+                                <input type="text" id="dispatch-handler" class="form-input" list="employees-list" placeholder="e.g. Marufur Rahman" required>
+                            </div>
+                        </div>
+                        <div class="form-group-row">
+                            <div class="form-group" style="margin-bottom: 12px;">
+                                <label class="form-label" for="dispatch-phone">Handler / Driver Phone</label>
+                                <input type="tel" id="dispatch-phone" class="form-input" placeholder="e.g. 017XXXXXXXX">
+                            </div>
+                            <div class="form-group" style="margin-bottom: 12px;">
+                                <label class="form-label" for="dispatch-return-date">Expected Return Date</label>
+                                <input type="date" id="dispatch-return-date" class="form-input">
+                            </div>
+                        </div>
+                        <div class="form-group" style="margin-bottom: 14px;">
+                            <label class="form-label" for="dispatch-notes">Vehicle No. / Gate Pass Notes</label>
+                            <input type="text" id="dispatch-notes" class="form-input" placeholder="e.g. Dhaka Metro-Ga 12-3456, 3 flight cases + cables">
+                        </div>
+                        <div style="display: flex; gap: 10px; justify-content: flex-end;">
+                            <button type="button" class="btn btn-secondary" id="btn-dispatch-clear">Clear List</button>
+                            <button type="submit" class="btn btn-primary" id="btn-dispatch-confirm">🚀 Confirm Dispatch &amp; Issue Gate Pass</button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Right Panel: Active Outbound Dispatches & Return History -->
+                <div class="card-chart" style="min-height: auto;">
+                    <div class="card-title">
+                        <span>🚚 Active Dispatches &amp; Return Tracker</span>
+                        <div class="segmented-control">
+                            <button type="button" class="seg-btn active" id="btn-dispatch-filter-active">Out / Active</button>
+                            <button type="button" class="seg-btn" id="btn-dispatch-filter-all">All History</button>
+                        </div>
+                    </div>
+                    <div id="dispatch-list-container" style="display: flex; flex-direction: column; gap: 12px; max-height: 680px; overflow-y: auto; padding-right: 4px;">
+                        <!-- Dynamic Dispatch Challan Cards -->
                     </div>
                 </div>
             </section>
@@ -737,10 +862,13 @@
             </div>
         </div>
 
-        <!-- Print Handover / Gate Pass (Available to both Admin & Staff) -->
-        <div style="padding-top: 12px; border-top: 1px dashed var(--border-color);">
-            <button type="button" class="btn btn-secondary" id="drawer-print-handover-btn" style="width: 100%; font-size: 13px;">
-                🖨️ Print Asset Handover / Gate Pass
+        <!-- Print Handover & QR Label (Available to both Admin & Staff) -->
+        <div style="padding-top: 12px; border-top: 1px dashed var(--border-color); display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+            <button type="button" class="btn btn-secondary" id="drawer-print-handover-btn" style="font-size: 12.5px; padding: 8px 10px;">
+                🖨️ Handover Pass
+            </button>
+            <button type="button" class="btn btn-secondary" id="drawer-print-qr-btn" style="font-size: 12.5px; padding: 8px 10px;">
+                🏷️ Print QR Label
             </button>
         </div>
 
@@ -1080,6 +1208,59 @@
                     <button type="submit" class="btn btn-primary">Save Vendor</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- ================= RETURN CHECK-IN RECONCILIATION MODAL ================= -->
+    <div class="modal-overlay" id="return-scan-modal">
+        <div class="modal-card" style="width: 640px;">
+            <div class="modal-header">
+                <div>
+                    <h3 class="modal-title" id="return-modal-title">📥 Storage Return Check-In</h3>
+                    <p id="return-modal-subtitle" style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">Scan items as they return to verify nothing is missing.</p>
+                </div>
+                <button class="drawer-close" style="font-size:28px;" id="btn-close-return-modal">&times;</button>
+            </div>
+
+            <input type="hidden" id="return-dispatch-id">
+
+            <!-- Live Return Progress Banner -->
+            <div class="return-progress-box">
+                <div style="display:flex; justify-content:space-between; align-items:center; font-size: 13px; font-weight: 600;">
+                    <span id="return-progress-text">0 of 0 items returned</span>
+                    <span id="return-missing-badge" class="warranty-badge warranty-expired">0 Missing</span>
+                </div>
+                <div class="kpi-progress-track" style="height: 8px; margin-top: 8px;">
+                    <div class="kpi-progress-fill" id="return-progress-bar" style="width: 0%;"></div>
+                </div>
+            </div>
+
+            <!-- Return Scan Input + Camera -->
+            <div class="scan-desk-box admin-only" style="margin-top: 0;">
+                <div class="scan-input-bar">
+                    <input type="text" id="return-scan-input" class="form-input" placeholder="Scan returning item barcode / QR + Enter..." autocomplete="off">
+                    <button type="button" class="btn btn-primary" id="btn-return-scan-submit" style="flex-shrink:0;">Check In</button>
+                    <button type="button" class="btn btn-secondary" id="btn-return-camera-toggle" style="flex-shrink:0;">📷 Camera</button>
+                </div>
+                <div id="return-scan-feedback" class="scan-feedback-line">Scan returning items — unreturned items stay flagged in red.</div>
+                <div id="return-camera-wrapper" class="camera-reader-box" style="display: none;">
+                    <div id="return-camera-reader" style="width: 100%;"></div>
+                    <button type="button" class="btn btn-danger btn-sm" id="btn-return-camera-stop" style="margin-top: 8px; width: 100%;">Stop Camera</button>
+                </div>
+            </div>
+
+            <!-- Checklist of Dispatched Items -->
+            <div id="return-items-checklist" style="display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; padding-right: 4px;">
+                <!-- Populated dynamically -->
+            </div>
+
+            <div class="modal-footer" style="justify-content: space-between;">
+                <button type="button" class="btn btn-secondary" id="btn-return-print-challan">🖨️ Print Challan</button>
+                <div style="display: flex; gap: 8px;">
+                    <button type="button" class="btn btn-primary admin-only" id="btn-return-mark-all">✓ Mark All Returned</button>
+                    <button type="button" class="btn btn-secondary" id="btn-return-done">Close</button>
+                </div>
+            </div>
         </div>
     </div>
 
