@@ -5,6 +5,10 @@ desktop/node_modules/
 desktop/package-lock.json
 desktop/dist/
 desktop/web-bundle/
+mobile/node_modules/
+mobile/package-lock.json
+mobile/www/
+mobile/android/
 
 # Environment variables & secrets (Neon connection strings)
 .env

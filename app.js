@@ -27,6 +27,7 @@ let state = {
     isAdmin: false,
     canOperate: false,
     currentUser: null,
+    company: { id: 'default', slug: 'ims', name: 'Integrated Marketing Services Ltd.' },
     serverMode: 'local-browser', // 'neon-postgresql', 'local-server', 'local-browser'
     lanUrls: [],
     authToken: '',
@@ -374,8 +375,9 @@ function showLoginError(msg) {
 }
 
 async function checkServerStatus() {
+    const savedSlug = (localStorage.getItem('ims_company_slug') || 'ims').trim().toLowerCase();
     try {
-        const res = await fetch('/api/db/status');
+        const res = await fetch(`/api/db/status?company=${encodeURIComponent(savedSlug)}`);
         if (res.ok) {
             const status = await res.json();
             if (status && status.companySettings) {
@@ -452,7 +454,7 @@ async function checkActiveSession() {
             if (res.ok) {
                 const data = await res.json();
                 if (data && data.valid) {
-                    await loginUser(data.role, data.user || savedUser);
+                    await loginUser(data.role, data.user || savedUser, data.company || null);
                     return;
                 }
             } else if (res.status === 401) {
@@ -495,6 +497,8 @@ async function handleLoginSubmit(e) {
     e.preventDefault();
     showLoginError('');
 
+    const companyInput = document.getElementById('login-company-code');
+    const companyCode = (companyInput ? companyInput.value : 'ims').trim().toLowerCase() || 'ims';
     const username = DOM.loginUsername.value.trim().toLowerCase();
     const password = DOM.loginPassword.value.trim();
 
@@ -507,7 +511,7 @@ async function handleLoginSubmit(e) {
         const res = await fetch('/api/auth/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password })
+            body: JSON.stringify({ companyCode, username, password })
         });
         const result = await res.json();
         if (res.ok && result && result.success) {
@@ -515,7 +519,8 @@ async function handleLoginSubmit(e) {
             if (state.authToken) {
                 localStorage.setItem('ims_auth_token', state.authToken);
             }
-            await loginUser(result.role, result.user);
+            localStorage.setItem('ims_company_slug', (result.company && result.company.slug) || companyCode);
+            await loginUser(result.role, result.user, result.company || null);
             return;
         } else {
             showLoginError(result.message || 'Invalid username or password.');
@@ -542,12 +547,16 @@ async function handleLoginSubmit(e) {
     }
 }
 
-async function loginUser(role, userObj = null) {
+async function loginUser(role, userObj = null, companyObj = null) {
     const normRole = (role === 'admin' || role === 'storekeeper') ? role : 'viewer';
     state.role = normRole;
     state.isAdmin = (normRole === 'admin');
     state.canOperate = (normRole === 'admin' || normRole === 'storekeeper');
     state.currentUser = userObj || { username: normRole, fullName: normRole === 'admin' ? 'Administrator' : (normRole === 'storekeeper' ? 'Storekeeper' : 'Viewer'), role: normRole };
+    if (companyObj) {
+        state.company = companyObj;
+        localStorage.setItem('ims_company_slug', companyObj.slug || 'ims');
+    }
 
     localStorage.setItem('ims_role', normRole);
     localStorage.setItem('ims_current_user', JSON.stringify(state.currentUser));
@@ -557,7 +566,8 @@ async function loginUser(role, userObj = null) {
 
     const badge = DOM.roleDisplayBadge;
     const displayName = state.currentUser.fullName || state.currentUser.username || normRole;
-    badge.textContent = `${displayName} • ${normRole.toUpperCase()}`;
+    const wsTag = state.company && state.company.slug && state.company.slug !== 'ims' ? `[${state.company.slug.toUpperCase()}] ` : '';
+    badge.textContent = `${wsTag}${displayName} • ${normRole.toUpperCase()}`;
     badge.className = normRole === 'admin' ? 'role-badge' : 'role-badge role-staff';
 
     applyPrivilegeRestrictions();
@@ -568,7 +578,7 @@ async function loginUser(role, userObj = null) {
     }
     neonCloudInitialSyncDone = true;
 
-    if (!loadedFromCloud) {
+    if (!loadedFromCloud && (!state.company || state.company.id === 'default')) {
         const hasOldMockData = state.assets.some(a => a.tag === 'IMS-LAP-001' && a.name === 'Dell XPS 15');
         if ((state.assets.length === 0 && state.vendors.length === 0) || hasOldMockData) {
             seedDemoData(false);
@@ -5635,5 +5645,159 @@ function setupStage3EventListeners() {
                 window.imsDesktop.openSettings();
             }
         });
+    }
+
+    setupStage4Features();
+}
+
+
+// =========================================================================
+// STAGE 4: OFFLINE PWA SERVICE WORKER, 1-TAP INSTALL & MULTI-COMPANY SIGNUP
+// =========================================================================
+let deferredPwaPrompt = null;
+
+function setupStage4Features() {
+    // 1. Register Offline-Ready PWA Service Worker
+    if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+        navigator.serviceWorker.register('/sw.js').catch((err) => {
+            console.warn('[PWA] Service Worker registration skipped:', err.message);
+        });
+    }
+
+    // 2. 1-Tap Install App Button (Android Chrome / Desktop Edge & Chrome)
+    const installBtn = document.getElementById('btn-pwa-install');
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredPwaPrompt = e;
+        if (installBtn && !window.imsDesktop) {
+            installBtn.style.display = 'inline-flex';
+        }
+    });
+    if (installBtn) {
+        installBtn.addEventListener('click', async () => {
+            if (!deferredPwaPrompt) return;
+            deferredPwaPrompt.prompt();
+            await deferredPwaPrompt.userChoice;
+            deferredPwaPrompt = null;
+            installBtn.style.display = 'none';
+        });
+    }
+    window.addEventListener('appinstalled', () => {
+        deferredPwaPrompt = null;
+        if (installBtn) installBtn.style.display = 'none';
+    });
+
+    // 3. Multi-Company Login Workspace Code + Live Branding Preview
+    const companyCodeInput = document.getElementById('login-company-code');
+    if (companyCodeInput) {
+        const savedSlug = localStorage.getItem('ims_company_slug') || 'ims';
+        companyCodeInput.value = savedSlug;
+
+        companyCodeInput.addEventListener('change', async () => {
+            const slug = companyCodeInput.value.trim().toLowerCase() || 'ims';
+            try {
+                const res = await fetch(`/api/branding?company=${encodeURIComponent(slug)}`);
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && data.companySettings) {
+                        state.companySettings = Object.assign({}, getCompanySettings(), data.companySettings);
+                        applyCompanyBranding();
+                    }
+                }
+            } catch {}
+        });
+    }
+
+    // 4. Register New Company Workspace Modal
+    const openRegBtn = document.getElementById('btn-open-register-company');
+    if (openRegBtn) {
+        openRegBtn.addEventListener('click', () => {
+            const form = document.getElementById('register-company-form');
+            const errBox = document.getElementById('reg-company-error');
+            if (form) form.reset();
+            if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
+            openModal('register-company-modal');
+        });
+    }
+
+    const regForm = document.getElementById('register-company-form');
+    if (regForm) {
+        regForm.addEventListener('submit', handleRegisterCompanySubmit);
+    }
+}
+
+async function handleRegisterCompanySubmit(e) {
+    e.preventDefault();
+    const errBox = document.getElementById('reg-company-error');
+    const submitBtn = document.getElementById('btn-reg-company-submit');
+    if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
+
+    const companyName = document.getElementById('reg-company-name').value.trim();
+    const companyCode = document.getElementById('reg-company-code').value.trim().toLowerCase();
+    const shortName = document.getElementById('reg-short-name').value.trim();
+    const curRaw = (document.getElementById('reg-currency').value || '৳|en-IN').split('|');
+    const adminName = document.getElementById('reg-admin-name').value.trim();
+    const adminUsername = document.getElementById('reg-admin-username').value.trim().toLowerCase();
+    const adminPassword = document.getElementById('reg-admin-password').value;
+
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Creating workspace...';
+    }
+
+    try {
+        const res = await fetch('/api/companies/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                companyName,
+                companyCode,
+                shortName,
+                currencySymbol: curRaw[0] || '৳',
+                currencyLocale: curRaw[1] || 'en-IN',
+                adminName,
+                adminUsername,
+                adminPassword
+            })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            if (errBox) {
+                errBox.textContent = data.error || 'Could not create workspace.';
+                errBox.style.display = 'block';
+            }
+            return;
+        }
+
+        // Clear any previous workspace cache before entering the brand-new isolated workspace
+        state.assets = [];
+        state.vendors = [];
+        state.employees = [];
+        state.maintenance = [];
+        state.transactions = [];
+        state.dispatches = [];
+        state.bulkStock = [];
+        localStorage.removeItem('ims_custom_logo');
+        saveStateLocally();
+
+        state.authToken = data.token;
+        localStorage.setItem('ims_auth_token', data.token);
+        localStorage.setItem('ims_company_slug', data.company.slug);
+        const loginCodeEl = document.getElementById('login-company-code');
+        if (loginCodeEl) loginCodeEl.value = data.company.slug;
+
+        closeModal('register-company-modal');
+        await loginUser(data.role, data.user, data.company);
+        alert(`🎉 Workspace "${data.company.name}" (Code: ${data.company.slug}) created! You are signed in as Admin.`);
+    } catch (err) {
+        if (errBox) {
+            errBox.textContent = 'Server unreachable. Connect to Cloud or Local Office Server to register a company workspace.';
+            errBox.style.display = 'block';
+        }
+    } finally {
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Create & Launch Workspace';
+        }
     }
 }

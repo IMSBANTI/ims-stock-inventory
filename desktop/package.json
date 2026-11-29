@@ -1,6 +1,6 @@
 {
   "name": "ims-inventory-desktop",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "IMS IT Asset & Inventory Manager - Windows Desktop Application",
   "main": "main.js",
   "author": "Integrated Marketing Services Ltd.",

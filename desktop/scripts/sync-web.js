@@ -9,7 +9,8 @@ const filesToCopy = [
     'app.js',
     'styles.css',
     'demo-data.js',
-    'manifest.json'
+    'manifest.json',
+    'sw.js'
 ];
 
 function copyRecursive(src, dest) {

@@ -31,6 +31,14 @@
             
             <form id="login-form">
                 <div class="form-group" style="text-align: left;">
+                    <label class="form-label" for="login-company-code" style="display:flex; justify-content:space-between; align-items:center;">
+                        <span>Company Workspace</span>
+                        <span style="font-size:10.5px; color:var(--text-muted);">Default: ims</span>
+                    </label>
+                    <input type="text" id="login-company-code" class="form-input" placeholder="ims (leave default for main workspace)" value="ims" autocomplete="organization">
+                </div>
+
+                <div class="form-group" style="text-align: left;">
                     <label class="form-label" for="login-username">Username</label>
                     <input type="text" id="login-username" class="form-input" placeholder="Username (admin, storekeeper, or staff)" autocomplete="username" required>
                 </div>
@@ -45,9 +53,14 @@
                 <button type="submit" id="login-submit-btn" class="btn btn-primary" style="width: 100%; font-size:15px; padding: 12px; margin-top: 4px;">Sign In</button>
             </form>
 
-            <p style="margin-top: 18px; font-size: 11.5px; color: var(--text-muted); line-height: 1.45;">
-                🔒 Authorized IMS personnel only. Contact your IT Administrator for access credentials.
-            </p>
+            <div style="margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border-color); display: flex; flex-direction: column; gap: 8px; align-items: center;">
+                <button type="button" id="btn-open-register-company" class="btn btn-secondary btn-sm" style="width: 100%; font-size: 12.5px; padding: 8px 12px;">
+                    🏢 Create New Company Workspace
+                </button>
+                <p style="font-size: 11px; color: var(--text-muted); line-height: 1.4;">
+                    🔒 Multi-Company Ready — each workspace is 100% isolated with its own assets, users, logo &amp; dispatches.
+                </p>
+            </div>
         </div>
     </div>
 
@@ -99,6 +112,9 @@
 
             <!-- Actions and Theme Controls -->
             <div class="nav-controls">
+                <!-- 1-Tap PWA Mobile/Desktop Install Button (shown when installable) -->
+                <button type="button" class="btn btn-primary btn-sm" id="btn-pwa-install" style="display: none; padding: 6px 10px; font-size: 11.5px;" title="Install as an App on this Phone or PC">📱 Install App</button>
+
                 <!-- Cloud Sync Status Badge -->
                 <div class="sync-badge sync-disabled" id="sync-status-badge" title="Database connection status">LOCAL VIEW</div>
 
@@ -1547,6 +1563,67 @@
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" onclick="closeModal('bulk-adjust-modal')">Cancel</button>
                     <button type="submit" class="btn btn-primary" id="bulk-adjust-submit-btn">Confirm Movement</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= REGISTER NEW COMPANY WORKSPACE MODAL (MULTI-TENANT) ================= -->
+    <div class="modal-overlay" id="register-company-modal" style="z-index: 400;">
+        <div class="modal-card" style="width: 500px;">
+            <div class="modal-header">
+                <h3 class="modal-title">🏢 Create New Company Workspace</h3>
+                <button class="drawer-close" style="font-size:28px;" onclick="closeModal('register-company-modal')">&times;</button>
+            </div>
+            <form id="register-company-form">
+                <p style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 14px; line-height: 1.45;">
+                    Launch a private, isolated inventory &amp; storage workspace for another company or branch.
+                </p>
+                <div class="form-group-row">
+                    <div class="form-group">
+                        <label class="form-label" for="reg-company-name">Company Name *</label>
+                        <input type="text" id="reg-company-name" class="form-input" placeholder="e.g. Apex Events Ltd." required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="reg-company-code">Workspace Code *</label>
+                        <input type="text" id="reg-company-code" class="form-input" placeholder="e.g. apex (lowercase)" pattern="[a-zA-Z0-9-]{2,24}" required>
+                    </div>
+                </div>
+                <div class="form-group-row">
+                    <div class="form-group">
+                        <label class="form-label" for="reg-short-name">Short Brand (QR Tags)</label>
+                        <input type="text" id="reg-short-name" class="form-input" placeholder="e.g. APEX" maxlength="16">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="reg-currency">Currency *</label>
+                        <select id="reg-currency" class="form-select">
+                            <option value="৳|en-IN">৳ — BDT (Taka)</option>
+                            <option value="$|en-US">$ — USD (Dollar)</option>
+                            <option value="€|de-DE">€ — EUR (Euro)</option>
+                            <option value="£|en-GB">£ — GBP (Pound)</option>
+                            <option value="₹|en-IN">₹ — INR (Rupee)</option>
+                            <option value="AED |en-US">AED — Dirham</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="reg-admin-name">Administrator Full Name *</label>
+                    <input type="text" id="reg-admin-name" class="form-input" placeholder="e.g. Tanvir Ahmed" required>
+                </div>
+                <div class="form-group-row">
+                    <div class="form-group">
+                        <label class="form-label" for="reg-admin-username">Admin Username *</label>
+                        <input type="text" id="reg-admin-username" class="form-input" placeholder="e.g. admin" value="admin" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="reg-admin-password">Admin Password *</label>
+                        <input type="password" id="reg-admin-password" class="form-input" placeholder="Minimum 4 characters" minlength="4" required>
+                    </div>
+                </div>
+                <div id="reg-company-error" class="login-error-box" style="display: none; margin-bottom: 10px;"></div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('register-company-modal')">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="btn-reg-company-submit">Create &amp; Launch Workspace</button>
                 </div>
             </form>
         </div>

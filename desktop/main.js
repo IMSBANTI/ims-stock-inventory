@@ -844,6 +844,10 @@ function buildAppMenu() {
             label: 'Help',
             submenu: [
                 {
+                    label: '🔄 Check for Desktop Updates...',
+                    click: () => checkForDesktopUpdates(true)
+                },
+                {
                     label: 'Open Cloud Web App in Browser',
                     click: () => shell.openExternal(cfg.mode === 'custom' && cfg.customUrl ? cfg.customUrl : DEFAULT_CLOUD_URL)
                 },
@@ -860,7 +864,7 @@ function buildAppMenu() {
                         dialog.showMessageBox(mainWindow, {
                             type: 'info',
                             title: 'About IMS Inventory Manager',
-                            message: 'IMS IT Asset & Inventory Manager (Stage 3)',
+                            message: 'IMS IT Asset & Inventory Manager (Stage 4)',
                             detail: `Version: ${app.getVersion()}\nCurrent Mode: ${modeLabels[c.mode] || c.mode}\nLocal Data Folder: ${app.getPath('userData')}`
                         });
                     }
@@ -869,6 +873,73 @@ function buildAppMenu() {
         }
     ];
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// ================= GITHUB RELEASES UPDATE CHECKER =================
+function compareSemver(a, b) {
+    const pa = String(a || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    const pb = String(b || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+        if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+        if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+    }
+    return 0;
+}
+
+function checkForDesktopUpdates(manual = false) {
+    const req = https.get('https://api.github.com/repos/IMSBANTI/ims-stock-inventory/releases/latest', {
+        headers: { 'User-Agent': 'IMS-Inventory-Desktop/' + app.getVersion() },
+        timeout: 8000
+    }, (res) => {
+        let body = '';
+        res.on('data', c => body += c);
+        res.on('end', () => {
+            if (res.statusCode !== 200) {
+                if (manual) {
+                    dialog.showMessageBox(mainWindow, {
+                        type: 'info',
+                        title: 'Desktop Updates',
+                        message: `You are running IMS Inventory Manager v${app.getVersion()}.`,
+                        detail: 'No newer desktop installer release is published yet. (Note: In Cloud Mode, web features update automatically!)'
+                    });
+                }
+                return;
+            }
+            try {
+                const rel = JSON.parse(body);
+                const latestTag = rel.tag_name || '';
+                if (compareSemver(latestTag, app.getVersion()) > 0) {
+                    const exeAsset = (rel.assets || []).find(a => /\.exe$/i.test(a.name || ''));
+                    const dlUrl = (exeAsset && exeAsset.browser_download_url) || rel.html_url;
+                    dialog.showMessageBox(mainWindow, {
+                        type: 'info',
+                        title: 'Update Available',
+                        message: `IMS Inventory Manager ${latestTag} is available!`,
+                        detail: `Current version: v${app.getVersion()}\nNew version: ${latestTag}\n\nWould you like to open the download page?`,
+                        buttons: ['Download Update', 'Later'],
+                        defaultId: 0
+                    }).then(r => {
+                        if (r.response === 0 && dlUrl) shell.openExternal(dlUrl);
+                    });
+                } else if (manual) {
+                    dialog.showMessageBox(mainWindow, {
+                        type: 'info',
+                        title: 'Up to Date',
+                        message: `You have the latest version (v${app.getVersion()}).`
+                    });
+                }
+            } catch {}
+        });
+    });
+    req.on('error', () => {
+        if (manual) {
+            dialog.showMessageBox(mainWindow, {
+                type: 'warning',
+                title: 'Update Check Failed',
+                message: 'Could not reach GitHub to check for updates. Check your internet connection.'
+            });
+        }
+    });
 }
 
 // ================= IPC HANDLERS =================

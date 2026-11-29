@@ -1,0 +1,16 @@
+{
+  "appId": "com.imsbd.inventory",
+  "appName": "IMS Inventory",
+  "webDir": "www",
+  "server": {
+    "cleartext": true,
+    "allowNavigation": [
+      "*"
+    ]
+  },
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}
