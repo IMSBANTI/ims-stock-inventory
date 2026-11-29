@@ -124,7 +124,8 @@ const DEFAULT_COMPANY_SETTINGS = {
     currencyLocale: 'en-IN',
     address: 'Dhaka, Bangladesh',
     phone: '',
-    email: ''
+    email: '',
+    logoDataUrl: ''
 };
 
 function getLanUrls(port = PORT) {
@@ -956,6 +957,11 @@ app.delete('/api/users/:id', requireAdmin, async (req, res) => {
 // ================= WHITE-LABEL COMPANY SETTINGS API =================
 app.post('/api/settings/company', requireAdmin, async (req, res) => {
     try {
+        const rawLogo = typeof req.body.logoDataUrl === 'string' ? req.body.logoDataUrl.trim() : undefined;
+        if (rawLogo && rawLogo.length > 900000) {
+            return res.status(400).json({ success: false, error: 'Logo image is too large (max ~500KB).' });
+        }
+        const current = await getCompanySettings();
         const saved = await saveCompanySettings({
             companyName: String(req.body.companyName || '').trim() || DEFAULT_COMPANY_SETTINGS.companyName,
             shortName: String(req.body.shortName || '').trim() || DEFAULT_COMPANY_SETTINGS.shortName,
@@ -964,7 +970,8 @@ app.post('/api/settings/company', requireAdmin, async (req, res) => {
             currencyLocale: String(req.body.currencyLocale || '').trim() || DEFAULT_COMPANY_SETTINGS.currencyLocale,
             address: String(req.body.address || '').trim(),
             phone: String(req.body.phone || '').trim(),
-            email: String(req.body.email || '').trim()
+            email: String(req.body.email || '').trim(),
+            logoDataUrl: rawLogo !== undefined ? rawLogo : (current.logoDataUrl || '')
         });
         res.json({ success: true, companySettings: saved });
     } catch (e) {

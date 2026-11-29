@@ -17,7 +17,8 @@ let state = {
         currencyLocale: 'en-IN',
         address: 'Dhaka, Bangladesh',
         phone: '',
-        email: ''
+        email: '',
+        logoDataUrl: ''
     },
     categories: ['Laptop', 'Computer', 'Printer', 'UPS', 'Accessory', 'Monitor', 'Scanner'],
     departments: ['IT Consultant', 'Studio', 'Human Resources', 'Finance & Accounts', 'IT', 'Operations', 'Business Development', 'Outsourcing', 'CLAN'],
@@ -91,8 +92,17 @@ function getCompanySettings() {
         currencyLocale: 'en-IN',
         address: 'Dhaka, Bangladesh',
         phone: '',
-        email: ''
+        email: '',
+        logoDataUrl: ''
     }, state.companySettings || {});
+}
+
+function getActiveLogoSrc(absoluteForPrint = false) {
+    const cs = getCompanySettings();
+    if (cs.logoDataUrl) return cs.logoDataUrl;
+    const localLogo = localStorage.getItem('ims_custom_logo');
+    if (localLogo) return localLogo;
+    return absoluteForPrint ? `${window.location.origin}/image/IMS-Logo-C.png` : 'image/IMS-Logo-C.png';
 }
 
 function formatTaka(val) {
@@ -2291,7 +2301,7 @@ window.printAssetHandover = function(assetId) {
 
     const vendor = state.vendors.find(v => v.id === asset.vendorId);
     const todayStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-    const logoSrc = localStorage.getItem('ims_custom_logo') || `${window.location.origin}/image/IMS-Logo-C.png`;
+    const logoSrc = getActiveLogoSrc(true);
 
     const printHtml = `<!DOCTYPE html>
 <html lang="en">
@@ -3496,29 +3506,76 @@ function handleLogoUpload(e) {
     if (!file) return;
     if (file.size > 500000) {
         alert('Logo file is too large. Please upload an image under 500KB.');
+        e.target.value = '';
         return;
     }
     const reader = new FileReader();
-    reader.onload = function(evt) {
+    reader.onload = async function(evt) {
         const base64 = evt.target.result;
-        localStorage.setItem('ims_custom_logo', base64);
+        state.companySettings = Object.assign({}, getCompanySettings(), { logoDataUrl: base64 });
+        try { localStorage.setItem('ims_custom_logo', base64); } catch {}
+        saveStateLocally();
         applyCustomLogo(base64);
+
+        const statusEl = document.getElementById('brand-logo-status');
+        if (statusEl) {
+            statusEl.textContent = `Custom logo uploaded (${file.name}) ✓`;
+            statusEl.style.color = 'var(--color-success)';
+        }
+
+        if (window.IMS_NEON_ACTIVE && state.authToken && state.isAdmin) {
+            try {
+                await fetch('/api/settings/company', {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify(state.companySettings)
+                });
+            } catch (err) {
+                console.warn('[Logo Sync] Could not sync logo to server:', err);
+            }
+        }
         logTransaction('Status Change', 'LOGO', 'Corporate Branding', 'Corporate logo customized by administrator.');
+        e.target.value = '';
     };
     reader.readAsDataURL(file);
 }
 
-function applyCustomLogo(base64) {
+async function resetCompanyLogo() {
+    if (!state.isAdmin) return;
+    if (!confirm('Restore the default company logo?')) return;
+    state.companySettings = Object.assign({}, getCompanySettings(), { logoDataUrl: '' });
+    localStorage.removeItem('ims_custom_logo');
+    saveStateLocally();
+    applyCustomLogo('image/IMS-Logo-C.png');
+
+    const statusEl = document.getElementById('brand-logo-status');
+    if (statusEl) {
+        statusEl.textContent = 'Default logo restored';
+        statusEl.style.color = 'var(--text-muted)';
+    }
+
+    if (window.IMS_NEON_ACTIVE && state.authToken) {
+        try {
+            await fetch('/api/settings/company', {
+                method: 'POST',
+                headers: getAuthHeaders(),
+                body: JSON.stringify(state.companySettings)
+            });
+        } catch {}
+    }
+}
+
+function applyCustomLogo(src) {
+    const finalSrc = src || 'image/IMS-Logo-C.png';
     document.querySelectorAll('.clickable-logo').forEach(display => {
-        display.innerHTML = `<img src="${base64}" alt="IMS Logo" style="width:100%; height:100%; object-fit:cover; border-radius:inherit;">`;
-        display.style.background = 'none';
-        display.style.border = '1px solid var(--border-color)';
+        display.innerHTML = `<img src="${finalSrc}" alt="Company Logo" style="width:100%; height:100%; object-fit:contain; border-radius:inherit;">`;
     });
+    const preview = document.getElementById('brand-logo-preview');
+    if (preview) preview.src = finalSrc;
 }
 
 function checkCustomLogo() {
-    const savedLogo = localStorage.getItem('ims_custom_logo');
-    if (savedLogo) applyCustomLogo(savedLogo);
+    applyCustomLogo(getActiveLogoSrc(false));
 }
 
 // ================= SECURITY & CREDENTIALS UPDATE =================
@@ -4722,7 +4779,7 @@ window.printDispatchChallan = function(dispatchId) {
     if (!dsp) return;
 
     const cs = getCompanySettings();
-    const logoSrc = localStorage.getItem('ims_custom_logo') || `${window.location.origin}/image/IMS-Logo-C.png`;
+    const logoSrc = getActiveLogoSrc(true);
     const dateStr = new Date(dsp.createdAt).toLocaleString();
     const rowsHtml = dsp.items.map((item, idx) => `
         <tr>
@@ -4942,6 +4999,7 @@ function applyCompanyBranding() {
     if (headerTitle) headerTitle.textContent = `${shortName} Asset Manager`;
     if (headerComp) headerComp.textContent = companyName;
     if (footerEl) footerEl.textContent = `${shortName} ${subtitle} © ${new Date().getFullYear()} • ${companyName}`;
+    applyCustomLogo(getActiveLogoSrc(false));
 }
 
 function populateBrandingForm() {
@@ -4952,6 +5010,19 @@ function populateBrandingForm() {
     setVal('brand-subtitle', cs.subtitle);
     setVal('brand-address', cs.address);
     setVal('brand-phone', cs.phone);
+
+    const preview = document.getElementById('brand-logo-preview');
+    if (preview) preview.src = getActiveLogoSrc(false);
+    const logoStatus = document.getElementById('brand-logo-status');
+    if (logoStatus) {
+        if (cs.logoDataUrl || localStorage.getItem('ims_custom_logo')) {
+            logoStatus.textContent = 'Custom company logo active ✓ (synced across devices)';
+            logoStatus.style.color = 'var(--color-success)';
+        } else {
+            logoStatus.textContent = 'PNG, JPG, SVG or WebP (max 500KB) • Syncs across all devices';
+            logoStatus.style.color = 'var(--text-muted)';
+        }
+    }
 
     const curSel = document.getElementById('brand-currency');
     if (curSel) {
@@ -5511,6 +5582,12 @@ function exportBulkStockToCSV() {
 function setupStage3EventListeners() {
     const brandForm = document.getElementById('company-branding-form');
     if (brandForm) brandForm.addEventListener('submit', handleBrandingSubmit);
+
+    const brandLogoInput = document.getElementById('brand-logo-file-input');
+    if (brandLogoInput) brandLogoInput.addEventListener('change', handleLogoUpload);
+
+    const brandLogoReset = document.getElementById('btn-brand-logo-reset');
+    if (brandLogoReset) brandLogoReset.addEventListener('click', resetCompanyLogo);
 
     const createUserForm = document.getElementById('create-user-form');
     if (createUserForm) createUserForm.addEventListener('submit', handleCreateUser);

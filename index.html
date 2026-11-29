@@ -727,9 +727,25 @@
                                 <input type="text" id="brand-phone" class="form-input" placeholder="+880-1XXX-XXXXXX">
                             </div>
                         </div>
-                        <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 6px; gap: 10px; flex-wrap: wrap;">
-                            <span style="font-size: 11.5px; color: var(--text-muted);">Tip: Click the header logo anytime to upload a custom company logo image.</span>
-                            <button type="submit" class="btn btn-primary btn-sm" style="padding: 9px 18px;">Save Branding</button>
+                        <!-- Company Logo Uploader with Live Preview -->
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: var(--bg-input); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 12px; margin-top: 2px;">
+                            <div style="display: flex; align-items: center; gap: 12px;">
+                                <div style="width: 46px; height: 46px; border-radius: 8px; border: 1px solid var(--border-color); background: #fff; display: flex; align-items: center; justify-content: center; overflow: hidden; flex-shrink: 0; padding: 3px;">
+                                    <img id="brand-logo-preview" src="image/IMS-Logo-C.png" alt="Company Logo Preview" style="width: 100%; height: 100%; object-fit: contain;">
+                                </div>
+                                <div>
+                                    <div style="font-size: 12.5px; font-weight: 600; color: var(--text-primary);">Company Logo</div>
+                                    <div id="brand-logo-status" style="font-size: 11px; color: var(--text-muted);">PNG, JPG, SVG or WebP (max 500KB) • Syncs across all devices</div>
+                                </div>
+                            </div>
+                            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                                <label class="btn btn-secondary btn-sm" style="cursor: pointer; margin-bottom: 0;">
+                                    📁 Upload Logo
+                                    <input type="file" id="brand-logo-file-input" accept="image/*" style="display: none;">
+                                </label>
+                                <button type="button" class="btn btn-secondary btn-sm" id="btn-brand-logo-reset" title="Restore default logo">↺ Reset</button>
+                                <button type="submit" class="btn btn-primary btn-sm" style="padding: 8px 16px;">Save Branding</button>
+                            </div>
                         </div>
                     </form>
                 </div>
