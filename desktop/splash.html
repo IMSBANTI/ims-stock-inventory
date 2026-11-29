@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>IMS Inventory Manager</title>
+<style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+        font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+        background: radial-gradient(circle at top right, #1e293b 0%, #0b1120 65%);
+        color: #f8fafc;
+        height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        user-select: none;
+    }
+    .card {
+        width: 100%;
+        max-width: 440px;
+        background: rgba(15, 23, 42, 0.88);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 16px;
+        padding: 32px 28px;
+        text-align: center;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .logo {
+        width: 72px;
+        height: 72px;
+        border-radius: 16px;
+        margin-bottom: 16px;
+        box-shadow: 0 8px 24px rgba(236, 32, 40, 0.25);
+    }
+    h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
+    .subtitle { font-size: 12.5px; color: #94a3b8; margin-top: 4px; }
+    .spinner-wrap { margin: 24px auto 14px; display: flex; justify-content: center; }
+    .spinner {
+        width: 34px;
+        height: 34px;
+        border: 3px solid rgba(255, 255, 255, 0.12);
+        border-top-color: #ec2028;
+        border-radius: 50%;
+        animation: spin 0.85s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .status-msg { font-size: 13.5px; font-weight: 600; color: #e2e8f0; min-height: 20px; }
+    .status-detail { font-size: 12px; color: #94a3b8; margin-top: 6px; min-height: 18px; line-height: 1.45; }
+    .status-error { color: #fca5a5; }
+    .actions {
+        margin-top: 22px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        justify-content: center;
+    }
+    button {
+        padding: 9px 14px;
+        border-radius: 8px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.07);
+        color: #f8fafc;
+        transition: background 0.15s ease;
+    }
+    button:hover { background: rgba(255, 255, 255, 0.14); }
+    button.primary { background: #ec2028; border-color: #ec2028; }
+    button.primary:hover { background: #d61b22; }
+    .footer { margin-top: 20px; font-size: 11px; color: #64748b; }
+</style>
+</head>
+<body>
+    <div class="card">
+        <img src="build/icon.png" alt="IMS Logo" class="logo">
+        <h1>IMS Inventory Manager</h1>
+        <div class="subtitle">Integrated Marketing Services Ltd. • Desktop Edition</div>
+
+        <div class="spinner-wrap" id="spinner-wrap">
+            <div class="spinner"></div>
+        </div>
+        <div class="status-msg" id="status-msg">Connecting to IMS Cloud Server...</div>
+        <div class="status-detail" id="status-detail">Free cloud servers may take 15–40 seconds to wake up on first launch.</div>
+
+        <div class="actions">
+            <button type="button" class="primary" id="btn-retry" style="display:none;">↻ Retry Cloud</button>
+            <button type="button" id="btn-local">💻 Offline Local Mode</button>
+            <button type="button" id="btn-settings">⚙️ Server Settings</button>
+        </div>
+        <div class="footer">Tip: Switch modes anytime from the top menu → Server Mode</div>
+    </div>
+
+    <script>
+        const statusMsg = document.getElementById('status-msg');
+        const statusDetail = document.getElementById('status-detail');
+        const spinnerWrap = document.getElementById('spinner-wrap');
+        const btnRetry = document.getElementById('btn-retry');
+
+        if (window.imsDesktop) {
+            window.imsDesktop.onStatusUpdate((data) => {
+                if (data.message) statusMsg.textContent = data.message;
+                if (data.detail !== undefined) statusDetail.textContent = data.detail;
+                if (data.error) {
+                    statusMsg.classList.add('status-error');
+                    spinnerWrap.style.display = 'none';
+                    btnRetry.style.display = 'inline-block';
+                } else {
+                    statusMsg.classList.remove('status-error');
+                    spinnerWrap.style.display = 'flex';
+                    btnRetry.style.display = 'none';
+                }
+            });
+        }
+
+        btnRetry.addEventListener('click', () => window.imsDesktop && window.imsDesktop.retryConnection());
+        document.getElementById('btn-local').addEventListener('click', () => window.imsDesktop && window.imsDesktop.switchToLocal());
+        document.getElementById('btn-settings').addEventListener('click', () => window.imsDesktop && window.imsDesktop.openSettings());
+    </script>
+</body>
+</html>

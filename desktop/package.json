@@ -1,0 +1,60 @@
+{
+  "name": "ims-inventory-desktop",
+  "version": "2.0.0",
+  "description": "IMS IT Asset & Inventory Manager - Windows Desktop Application",
+  "main": "main.js",
+  "author": "Integrated Marketing Services Ltd.",
+  "license": "ISC",
+  "scripts": {
+    "sync-web": "node scripts/sync-web.js",
+    "start": "node scripts/sync-web.js && electron .",
+    "build:win": "node scripts/sync-web.js && electron-builder --win nsis",
+    "build:portable": "node scripts/sync-web.js && electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.imsbd.inventory",
+    "productName": "IMS Inventory Manager",
+    "copyright": "Copyright © 2026 Integrated Marketing Services Ltd.",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "splash.html",
+      "settings.html",
+      "build/icon.png",
+      "build/icon.ico",
+      "web-bundle/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "IMS-Inventory-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "IMS Inventory Manager",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "warningsAsErrors": false,
+      "script": "build/installer.nsi"
+    }
+  }
+}

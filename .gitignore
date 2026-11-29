@@ -1,6 +1,10 @@
 # Dependencies
 node_modules/
 package-lock.json
+desktop/node_modules/
+desktop/package-lock.json
+desktop/dist/
+desktop/web-bundle/
 
 # Environment variables & secrets (Neon connection strings)
 .env

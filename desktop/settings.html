@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Server Mode Settings — IMS Inventory Manager</title>
+<style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+        font-family: 'Segoe UI', -apple-system, sans-serif;
+        background: #0f172a;
+        color: #f8fafc;
+        padding: 20px 22px;
+        font-size: 13px;
+    }
+    h2 { font-size: 17px; margin-bottom: 4px; }
+    .sub { color: #94a3b8; font-size: 12px; margin-bottom: 16px; }
+    .option {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        padding: 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.04);
+        margin-bottom: 10px;
+        cursor: pointer;
+    }
+    .option:hover { border-color: rgba(236, 32, 40, 0.5); }
+    .option input[type="radio"] { margin-top: 3px; accent-color: #ec2028; }
+    .option strong { display: block; font-size: 13.5px; color: #fff; }
+    .option span { display: block; font-size: 11.5px; color: #94a3b8; margin-top: 2px; line-height: 1.4; }
+    .url-input {
+        width: 100%;
+        margin-top: 8px;
+        padding: 8px 10px;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: #020617;
+        color: #f8fafc;
+        font-size: 12.5px;
+    }
+    .actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 16px;
+    }
+    button {
+        padding: 8px 16px;
+        border-radius: 7px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(255, 255, 255, 0.08);
+        color: #fff;
+    }
+    button.primary { background: #ec2028; border-color: #ec2028; }
+    button.primary:hover { background: #d61b22; }
+    .err { color: #fca5a5; font-size: 12px; margin-top: 6px; min-height: 16px; }
+</style>
+</head>
+<body>
+    <h2>Server Connection Mode</h2>
+    <p class="sub">Choose whether this Windows PC syncs with the live cloud database or runs completely offline.</p>
+
+    <form id="settings-form">
+        <label class="option">
+            <input type="radio" name="mode" value="cloud">
+            <div>
+                <strong>☁️ Cloud Sync Mode (Recommended)</strong>
+                <span>Connects to IMS Live Cloud (<code>https://ims-stock-inventory.onrender.com</code>). Syncs live with phones and other office PCs.</span>
+            </div>
+        </label>
+
+        <label class="option">
+            <input type="radio" name="mode" value="local">
+            <div>
+                <strong>💻 Standalone Local PC Mode (Offline)</strong>
+                <span>Runs 100% offline using a built-in local database saved directly on this Windows computer. Ideal for single-PC use without internet.</span>
+            </div>
+        </label>
+
+        <label class="option">
+            <input type="radio" name="mode" value="custom">
+            <div style="width:100%;">
+                <strong>🌐 Custom Company Server URL</strong>
+                <span>Point this desktop app to your own self-hosted Render, office LAN, or VPS server URL.</span>
+                <input type="url" id="custom-url" class="url-input" placeholder="https://your-company-inventory.onrender.com">
+            </div>
+        </label>
+
+        <div class="err" id="err-msg"></div>
+
+        <div class="actions">
+            <button type="button" id="btn-cancel">Cancel</button>
+            <button type="submit" class="primary">Save &amp; Connect</button>
+        </div>
+    </form>
+
+    <script>
+        const customInput = document.getElementById('custom-url');
+        const errMsg = document.getElementById('err-msg');
+
+        (async () => {
+            if (!window.imsDesktop) return;
+            const cfg = await window.imsDesktop.getConfig();
+            const radio = document.querySelector(`input[name="mode"][value="${cfg.mode || 'cloud'}"]`);
+            if (radio) radio.checked = true;
+            customInput.value = cfg.customUrl || '';
+        })();
+
+        document.getElementById('btn-cancel').addEventListener('click', () => {
+            if (window.imsDesktop) window.imsDesktop.closeSettings();
+        });
+
+        document.getElementById('settings-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            errMsg.textContent = '';
+            const selected = document.querySelector('input[name="mode"]:checked');
+            const mode = selected ? selected.value : 'cloud';
+            const customUrl = customInput.value.trim().replace(/\/+$/, '');
+
+            if (mode === 'custom' && !/^https?:\/\/.+/i.test(customUrl)) {
+                errMsg.textContent = 'Please enter a valid http:// or https:// server URL.';
+                return;
+            }
+            if (window.imsDesktop) {
+                await window.imsDesktop.saveConfig({ mode, customUrl });
+            }
+        });
+    </script>
+</body>
+</html>
