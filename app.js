@@ -566,8 +566,10 @@ async function loginUser(role, userObj = null, companyObj = null) {
 
     const badge = DOM.roleDisplayBadge;
     const displayName = state.currentUser.fullName || state.currentUser.username || normRole;
-    const wsTag = state.company && state.company.slug && state.company.slug !== 'ims' ? `[${state.company.slug.toUpperCase()}] ` : '';
-    badge.textContent = `${wsTag}${displayName} • ${normRole.toUpperCase()}`;
+    const shortUser = state.currentUser.username ? state.currentUser.username.toUpperCase() : normRole.toUpperCase();
+    const wsTag = state.company && state.company.slug && state.company.slug !== 'ims' ? `${state.company.slug.toUpperCase()} • ` : '';
+    badge.textContent = shortUser === normRole.toUpperCase() ? `${wsTag}${normRole.toUpperCase()}` : `${wsTag}${shortUser} (${normRole.toUpperCase()})`;
+    badge.title = `${displayName} — Role: ${normRole.toUpperCase()}`;
     badge.className = normRole === 'admin' ? 'role-badge' : 'role-badge role-staff';
 
     applyPrivilegeRestrictions();
