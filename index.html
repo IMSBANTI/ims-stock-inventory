@@ -259,14 +259,19 @@
                 <div class="card-chart" style="display: flex; flex-direction: column;">
                     <div class="card-title">
                         <span>IT Asset Distribution by Category</span>
-                        <span class="card-title-hint">Click any category to filter</span>
+                        <span class="card-title-hint">Click any category or status to filter</span>
                     </div>
-                    <div class="category-grid-layout" style="margin-top: 8px;">
-                        <div class="chart-wrapper" style="height: 225px; position: relative;">
-                            <canvas id="category-chart"></canvas>
+                    <div class="category-grid-layout" style="margin-top: 8px; flex-grow: 1; align-items: stretch;">
+                        <div class="category-visual-col">
+                            <div class="chart-wrapper" style="height: 220px; position: relative;">
+                                <canvas id="category-chart"></canvas>
+                            </div>
+                            <div class="fleet-status-grid" id="category-fleet-status">
+                                <!-- Dynamic clickable fleet status micro-cards -->
+                            </div>
                         </div>
-                        <div id="category-details-list" style="max-height: 225px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; border-left: 1px solid var(--border-color); padding-left: 14px;">
-                            <!-- Dynamic detailed list injected via app.js -->
+                        <div id="category-details-list" class="category-details-modern">
+                            <!-- Dynamic sorted category breakdown with share bars -->
                         </div>
                     </div>
                 </div>

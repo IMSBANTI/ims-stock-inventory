@@ -1616,10 +1616,52 @@ function renderDashboardCharts() {
         statusBreakdown[cat][st] = (statusBreakdown[cat][st] || 0) + 1;
     });
 
-    const categoryLabels = Object.keys(counts);
-    const categoryData = Object.values(counts);
-    const coreColors = ['#ec2028', '#3b82f6', '#6e6f71', '#10b981', '#f59e0b', '#8b5cf6', '#f97316', '#06b6d4'];
+    // Sort categories highest -> lowest so top categories appear first
+    const sortedCatEntries = Object.entries(counts)
+        .filter(([, count]) => count > 0)
+        .sort((a, b) => b[1] - a[1]);
+
+    const categoryLabels = sortedCatEntries.map(e => e[0]);
+    const categoryData = sortedCatEntries.map(e => e[1]);
+    const coreColors = ['#3b82f6', '#ec2028', '#f97316', '#8b5cf6', '#f59e0b', '#10b981', '#06b6d4', '#6e6f71'];
     const categoryColors = categoryLabels.map((_, i) => coreColors[i % coreColors.length]);
+    const grandAssetTotal = state.assets.length || 1;
+
+    // Fleet Status Micro-Cards beneath the Doughnut (fills lower-left with useful live status tiles)
+    const fleetContainer = document.getElementById('category-fleet-status');
+    if (fleetContainer) {
+        const totals = { Assigned: 0, Available: 0, Dispatched: 0, Maintenance: 0, Retired: 0 };
+        state.assets.forEach(a => {
+            const st = a.status || 'Available';
+            if (totals[st] !== undefined) totals[st]++;
+        });
+        const fleetCards = [
+            { label: 'Assigned', count: totals.Assigned, color: '#3b82f6', filter: { status: 'Assigned' } },
+            { label: 'In Stock', count: totals.Available, color: '#10b981', filter: { status: 'Available' } },
+            { label: 'Dispatched', count: totals.Dispatched, color: '#06b6d4', filter: { status: 'Dispatched' } },
+            { label: 'Repair / Retired', count: totals.Maintenance + totals.Retired, color: '#f59e0b', filter: { status: totals.Maintenance > 0 ? 'Maintenance' : 'Retired' } }
+        ];
+        fleetContainer.innerHTML = '';
+        fleetCards.forEach(fc => {
+            const pct = Math.round((fc.count / grandAssetTotal) * 100);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'fleet-stat-tile';
+            btn.title = `Click to view ${fc.label} assets`;
+            btn.innerHTML = `
+                <div class="fleet-stat-top">
+                    <span class="fleet-dot" style="background:${fc.color};"></span>
+                    <span class="fleet-label">${fc.label}</span>
+                </div>
+                <div class="fleet-stat-bottom">
+                    <strong class="fleet-num">${fc.count}</strong>
+                    <span class="fleet-pct">${pct}%</span>
+                </div>
+            `;
+            btn.addEventListener('click', () => navigateToFilteredInventory(fc.filter));
+            fleetContainer.appendChild(btn);
+        });
+    }
 
     const detailsContainer = document.getElementById('category-details-list');
     if (detailsContainer) {
@@ -1632,6 +1674,7 @@ function renderDashboardCharts() {
 
             const breakdown = statusBreakdown[cat];
             const color = categoryColors[index % categoryColors.length];
+            const sharePct = Math.round((total / grandAssetTotal) * 100);
 
             const parts = [];
             if (breakdown.Assigned > 0) parts.push(`<span style="color: var(--text-primary); font-weight:600;">${breakdown.Assigned}</span> Assigned`);
@@ -1646,14 +1689,20 @@ function renderDashboardCharts() {
             rowEl.className = 'category-row-item';
             rowEl.title = `Filter inventory by ${cat}`;
             rowEl.innerHTML = `
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <span style="font-weight:600; font-size:12.5px; display:flex; align-items:center; gap:6px; color:var(--text-primary);">
-                        <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background-color:${color};"></span>
-                        ${escapeHtml(cat)}
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <span style="font-weight:600; font-size:12.5px; display:flex; align-items:center; gap:7px; color:var(--text-primary); min-width:0;">
+                        <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background-color:${color}; flex-shrink:0;"></span>
+                        <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(cat)}</span>
                     </span>
-                    <span style="font-weight:600; font-size:12px; color:var(--text-secondary);">${total} units</span>
+                    <span style="display:inline-flex; align-items:center; gap:6px; flex-shrink:0;">
+                        <span style="font-weight:700; font-size:12px; color:var(--text-primary);">${total}</span>
+                        <span class="cat-share-pill">${sharePct}%</span>
+                    </span>
                 </div>
-                <div style="font-size:11px; color:var(--text-secondary); padding-left: 14px; line-height: 1.3;">
+                <div class="cat-share-track">
+                    <div class="cat-share-fill" style="width:${Math.max(4, sharePct)}%; background:${color};"></div>
+                </div>
+                <div style="font-size:11px; color:var(--text-secondary); line-height: 1.3;">
                     ${statusString}
                 </div>
             `;

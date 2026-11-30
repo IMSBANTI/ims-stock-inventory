@@ -2162,3 +2162,115 @@ body.role-storekeeper .operator-only {
         display: none;
     }
 }
+
+
+/* ================= MODERN CATEGORY ANALYTICS CARD (ZERO DEAD SPACE) ================= */
+.category-visual-col {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.fleet-status-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.fleet-stat-tile {
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    cursor: pointer;
+    text-align: left;
+    transition: border-color var(--transition-fast), transform var(--transition-fast), background var(--transition-fast);
+}
+
+.fleet-stat-tile:hover {
+    border-color: var(--color-primary);
+    background: var(--bg-card-hover);
+    transform: translateY(-1px);
+}
+
+.fleet-stat-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.fleet-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.fleet-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.fleet-stat-bottom {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+}
+
+.fleet-num {
+    font-family: var(--font-header);
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--text-primary);
+    line-height: 1;
+}
+
+.fleet-pct {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.category-details-modern {
+    max-height: 410px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding-right: 4px;
+    border-left: 1px solid var(--border-color);
+    padding-left: 14px;
+}
+
+.cat-share-pill {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    padding: 1px 6px;
+    border-radius: var(--radius-full);
+}
+
+.cat-share-track {
+    width: 100%;
+    height: 4px;
+    border-radius: var(--radius-full);
+    background: var(--bg-input);
+    overflow: hidden;
+    margin: 4px 0 3px;
+}
+
+.cat-share-fill {
+    height: 100%;
+    border-radius: var(--radius-full);
+    transition: width 0.35s ease;
+}
