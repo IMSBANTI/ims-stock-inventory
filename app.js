@@ -435,8 +435,8 @@ function updateNeonSettingsInfo(connected, mode = 'local-browser', lanUrls = [])
 }
 
 function getSyncedBadgeText() {
-    if (!window.IMS_NEON_ACTIVE) return 'OFFLINE MODE';
-    return state.serverMode === 'local-server' ? '🏢 LOCAL SERVER' : '☁️ CLOUD SYNCED';
+    if (!window.IMS_NEON_ACTIVE) return 'OFFLINE';
+    return state.serverMode === 'local-server' ? '🏢 LOCAL' : '☁️ CLOUD';
 }
 
 async function checkActiveSession() {
