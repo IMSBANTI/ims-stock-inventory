@@ -29,6 +29,7 @@ let state = {
     currentUser: null,
     company: { id: 'default', slug: 'ims', name: 'Integrated Marketing Services Ltd.' },
     serverMode: 'local-browser', // 'neon-postgresql', 'local-server', 'local-browser'
+    mediaStorage: { enabled: false, provider: 'inline-compressed', label: 'Database Inline (Auto-Compressed)' },
     lanUrls: [],
     authToken: '',
     adminPassword: 'queenbee',
@@ -385,6 +386,9 @@ async function checkServerStatus() {
                 applyCompanyBranding();
             }
             state.lanUrls = Array.isArray(status.lanUrls) ? status.lanUrls : [];
+            if (status && status.mediaStorage) {
+                state.mediaStorage = status.mediaStorage;
+            }
             if (status && status.connected && (status.mode === 'neon-postgresql' || status.mode === 'local-server')) {
                 window.IMS_NEON_ACTIVE = true;
                 state.serverMode = status.mode;
@@ -408,10 +412,13 @@ async function checkServerStatus() {
 
 function updateNeonSettingsInfo(connected, mode = 'local-browser', lanUrls = []) {
     if (DOM.neonSyncDetails) {
+        const mediaLine = state.mediaStorage && state.mediaStorage.enabled
+            ? '<br>📦 <strong>Media Storage:</strong> <span style="color: var(--color-success); font-weight:600;">Cloudflare R2 Active (10 GB Free)</span> — photos &amp; PDFs stored outside PostgreSQL.'
+            : '<br>📦 <strong>Media Storage:</strong> Auto-Compressed Inline (Add Cloudflare R2 keys in Render to unlock <strong>10 GB Free</strong> cloud media).';
         if (connected && mode === 'neon-postgresql') {
-            DOM.neonSyncDetails.innerHTML = '☁️ <strong>Cloud Mode — Neon Relational PostgreSQL Active.</strong> Concurrent-safe per-record sync is active across all Windows PCs, browsers, and mobile scanners.';
+            DOM.neonSyncDetails.innerHTML = '☁️ <strong>Cloud Mode — Neon Relational PostgreSQL Active.</strong> Concurrent-safe per-record sync is active across all Windows PCs, browsers, and mobile scanners.' + mediaLine;
         } else if (connected && mode === 'local-server') {
-            DOM.neonSyncDetails.innerHTML = '🏢 <strong>Local Office Server Mode Active.</strong> Data is saved persistently on this host PC\'s local database. All office PCs & phones on the same Wi-Fi can connect using the LAN URL below.';
+            DOM.neonSyncDetails.innerHTML = '🏢 <strong>Local Office Server Mode Active.</strong> Data is saved persistently on this host PC\'s local database. All office PCs & phones on the same Wi-Fi can connect using the LAN URL below.' + mediaLine;
         } else {
             DOM.neonSyncDetails.innerHTML = '💻 <strong>Offline Browser Cache Mode.</strong> Start the Node server (<code>npm start</code>) for Local Office LAN Mode, or set <code>DATABASE_URL</code> for Neon Cloud Sync.';
         }
@@ -1168,12 +1175,30 @@ function compressImageFile(file, { maxDim = 1024, quality = 0.78, preserveAlpha 
     });
 }
 
+async function uploadMediaToCloudIfEnabled(dataUrl, folder) {
+    if (!window.IMS_NEON_ACTIVE || !state.authToken || !state.mediaStorage || !state.mediaStorage.enabled) {
+        return { url: dataUrl, storage: 'inline' };
+    }
+    const res = await fetch('/api/media/upload', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ dataUrl, folder })
+    });
+    const result = await res.json();
+    if (!res.ok || !result.success) {
+        throw new Error(result.error || 'Cloudflare R2 upload failed');
+    }
+    return { url: result.url, storage: result.storage || 'r2' };
+}
+
 async function handleFileUpload(e, type) {
     const file = e.target.files[0];
     if (!file) return;
 
     const isImage = file.type && file.type.startsWith('image/');
     const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    const r2Active = Boolean(state.mediaStorage && state.mediaStorage.enabled);
+    const maxPdfBytes = r2Active ? 10 * 1024 * 1024 : 2 * 1024 * 1024;
 
     if (!isImage && !isPdf) {
         alert('Unsupported file type. Please upload an image (JPG/PNG/WebP) or PDF.');
@@ -1181,8 +1206,8 @@ async function handleFileUpload(e, type) {
         return;
     }
 
-    if (isPdf && file.size > 2 * 1024 * 1024) {
-        alert('PDF exceeds the 2 MB limit. Please upload a smaller/compressed PDF or a photo of the document.');
+    if (isPdf && file.size > maxPdfBytes) {
+        alert(`PDF exceeds the ${r2Active ? '10 MB' : '2 MB'} limit. Please upload a smaller PDF or a photo of the document.`);
         e.target.value = '';
         return;
     }
@@ -1191,47 +1216,55 @@ async function handleFileUpload(e, type) {
         ? DOM.photoFileStatus
         : (type === 'invoice' ? DOM.invoiceFileStatus : DOM.maintInvoiceStatus);
     if (statusEl) {
-        statusEl.textContent = isImage ? 'Compressing...' : 'Reading PDF...';
+        statusEl.textContent = isImage ? 'Compressing...' : 'Preparing PDF...';
         statusEl.style.color = 'var(--text-muted)';
     }
 
     try {
-        let finalDataUrl = '';
-        let badgeLabel = 'Attached ✓';
+        let processedDataUrl = '';
+        let sizeNote = '';
 
         if (isImage) {
             const opts = type === 'photo'
                 ? { maxDim: 1024, quality: 0.78, preserveAlpha: false }
                 : { maxDim: 1400, quality: 0.82, preserveAlpha: false };
             const { dataUrl, outBytes } = await compressImageFile(file, opts);
-            finalDataUrl = dataUrl;
-            badgeLabel = `Attached ✓ (${formatBytesCompact(file.size)} → ${formatBytesCompact(outBytes)})`;
+            processedDataUrl = dataUrl;
+            sizeNote = `${formatBytesCompact(file.size)} → ${formatBytesCompact(outBytes)}`;
         } else {
-            finalDataUrl = await new Promise((resolve, reject) => {
+            processedDataUrl = await new Promise((resolve, reject) => {
                 const reader = new FileReader();
                 reader.onerror = () => reject(new Error('Failed to read PDF.'));
                 reader.onload = (evt) => resolve(evt.target.result);
                 reader.readAsDataURL(file);
             });
-            badgeLabel = `PDF Attached ✓ (${formatBytesCompact(file.size)})`;
+            sizeNote = formatBytesCompact(file.size);
         }
 
+        if (r2Active && statusEl) statusEl.textContent = 'Uploading to 10GB R2...';
+        const folder = type === 'photo' ? 'photos' : (type === 'maint-invoice' ? 'maintenance' : 'invoices');
+        const uploaded = await uploadMediaToCloudIfEnabled(processedDataUrl, folder);
+        const finalUrl = uploaded.url;
+        const badgeLabel = uploaded.storage === 'r2'
+            ? `☁️ R2 Saved ✓ (${sizeNote})`
+            : `Attached ✓ (${sizeNote})`;
+
         if (type === 'photo') {
-            tempAttachedPhoto = finalDataUrl;
+            tempAttachedPhoto = finalUrl;
             if (DOM.photoFileStatus) {
                 DOM.photoFileStatus.textContent = badgeLabel;
                 DOM.photoFileStatus.style.color = 'var(--color-success)';
             }
             if (DOM.btnRemovePhoto) DOM.btnRemovePhoto.style.display = 'inline-flex';
         } else if (type === 'invoice') {
-            tempAttachedInvoice = finalDataUrl;
+            tempAttachedInvoice = finalUrl;
             if (DOM.invoiceFileStatus) {
                 DOM.invoiceFileStatus.textContent = badgeLabel;
                 DOM.invoiceFileStatus.style.color = 'var(--color-success)';
             }
             if (DOM.btnRemoveInvoice) DOM.btnRemoveInvoice.style.display = 'inline-flex';
         } else if (type === 'maint-invoice') {
-            tempMaintInvoice = finalDataUrl;
+            tempMaintInvoice = finalUrl;
             if (DOM.maintInvoiceStatus) {
                 DOM.maintInvoiceStatus.textContent = badgeLabel;
                 DOM.maintInvoiceStatus.style.color = 'var(--color-success)';
@@ -3688,13 +3721,17 @@ async function handleLogoUpload(e) {
 
     try {
         const { dataUrl: base64, outBytes } = await compressImageFile(file, { maxDim: 512, quality: 0.88, preserveAlpha: true });
-        state.companySettings = Object.assign({}, getCompanySettings(), { logoDataUrl: base64 });
-        try { localStorage.setItem('ims_custom_logo', base64); } catch {}
+        const uploaded = await uploadMediaToCloudIfEnabled(base64, 'logos');
+        const logoUrl = uploaded.url;
+        state.companySettings = Object.assign({}, getCompanySettings(), { logoDataUrl: logoUrl });
+        try { localStorage.setItem('ims_custom_logo', logoUrl); } catch {}
         saveStateLocally();
-        applyCustomLogo(base64);
+        applyCustomLogo(logoUrl);
 
         if (statusEl) {
-            statusEl.textContent = `Logo uploaded ✓ (${formatBytesCompact(file.size)} → ${formatBytesCompact(outBytes)})`;
+            statusEl.textContent = uploaded.storage === 'r2'
+                ? `☁️ Logo saved to R2 ✓ (${formatBytesCompact(outBytes)})`
+                : `Logo uploaded ✓ (${formatBytesCompact(file.size)} → ${formatBytesCompact(outBytes)})`;
             statusEl.style.color = 'var(--color-success)';
         }
 
@@ -4064,10 +4101,24 @@ window.changeMaintStatus = function(logId, newStatus, event) {
 };
 
 // ================= ROBUST INVOICE FILE OPENER =================
-window.openInvoice = function(invoiceBase64, assetTag) {
-    if (!invoiceBase64) return;
+window.openInvoice = function(invoiceSrc, assetTag) {
+    if (!invoiceSrc) return;
+    // Direct URL (Cloudflare R2 or server media proxy)
+    if (/^https?:\/\//i.test(invoiceSrc) || invoiceSrc.startsWith('/api/media/')) {
+        const win = window.open(invoiceSrc, '_blank', 'noopener');
+        if (!win) {
+            const link = document.createElement('a');
+            link.href = invoiceSrc;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+        return;
+    }
     try {
-        const parts = invoiceBase64.split(',');
+        const parts = invoiceSrc.split(',');
         if (parts.length < 2) return;
         const mimeMatch = parts[0].match(/:(.*?);/);
         const mimeType = mimeMatch ? mimeMatch[1] : 'application/pdf';

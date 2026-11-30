@@ -700,8 +700,191 @@ async function deleteSingleRecord(companyId, collection, id) {
     }
 }
 
+// ================= CLOUDFLARE R2 (10 GB FREE S3-COMPATIBLE MEDIA STORAGE) =================
+function getR2Config() {
+    const accountId = String(process.env.R2_ACCOUNT_ID || '').trim();
+    const accessKeyId = String(process.env.R2_ACCESS_KEY_ID || '').trim();
+    const secretAccessKey = String(process.env.R2_SECRET_ACCESS_KEY || '').trim();
+    const bucket = String(process.env.R2_BUCKET_NAME || '').trim();
+    const publicUrl = String(process.env.R2_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+    const enabled = Boolean(accountId && accessKeyId && secretAccessKey && bucket);
+    return { enabled, accountId, accessKeyId, secretAccessKey, bucket, publicUrl };
+}
+
+function hmacSha256(key, data, encoding) {
+    return crypto.createHmac('sha256', key).update(data).digest(encoding);
+}
+
+function sha256Hex(data) {
+    return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+function encodeS3KeyPath(objectKey) {
+    return String(objectKey || '')
+        .split('/')
+        .map(seg => encodeURIComponent(seg))
+        .join('/');
+}
+
+function signR2Request({ method, objectKey, bodyBuffer = Buffer.alloc(0), contentType = '' }) {
+    const cfg = getR2Config();
+    const host = `${cfg.accountId}.r2.cloudflarestorage.com`;
+    const canonicalUri = `/${encodeURIComponent(cfg.bucket)}/${encodeS3KeyPath(objectKey)}`;
+    const now = new Date();
+    const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+    const dateStamp = amzDate.slice(0, 8);
+    const payloadHash = sha256Hex(bodyBuffer);
+
+    const headersMap = {
+        host,
+        'x-amz-content-sha256': payloadHash,
+        'x-amz-date': amzDate
+    };
+    if (contentType) headersMap['content-type'] = contentType;
+
+    const sortedKeys = Object.keys(headersMap).sort();
+    const canonicalHeaders = sortedKeys.map(k => `${k}:${headersMap[k]}\n`).join('');
+    const signedHeaders = sortedKeys.join(';');
+
+    const canonicalRequest = [
+        method,
+        canonicalUri,
+        '',
+        canonicalHeaders,
+        signedHeaders,
+        payloadHash
+    ].join('\n');
+
+    const credentialScope = `${dateStamp}/auto/s3/aws4_request`;
+    const stringToSign = [
+        'AWS4-HMAC-SHA256',
+        amzDate,
+        credentialScope,
+        sha256Hex(canonicalRequest)
+    ].join('\n');
+
+    const kDate = hmacSha256(`AWS4${cfg.secretAccessKey}`, dateStamp);
+    const kRegion = hmacSha256(kDate, 'auto');
+    const kService = hmacSha256(kRegion, 's3');
+    const kSigning = hmacSha256(kService, 'aws4_request');
+    const signature = hmacSha256(kSigning, stringToSign, 'hex');
+
+    const fetchHeaders = {
+        'x-amz-content-sha256': payloadHash,
+        'x-amz-date': amzDate,
+        'Authorization': `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`
+    };
+    if (contentType) fetchHeaders['content-type'] = contentType;
+
+    return {
+        url: `https://${host}${canonicalUri}`,
+        headers: fetchHeaders
+    };
+}
+
+async function uploadBufferToR2(objectKey, buffer, contentType) {
+    const cfg = getR2Config();
+    const signed = signR2Request({ method: 'PUT', objectKey, bodyBuffer: buffer, contentType });
+    const res = await fetch(signed.url, {
+        method: 'PUT',
+        headers: signed.headers,
+        body: buffer
+    });
+    if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`Cloudflare R2 upload failed (${res.status}): ${errText.slice(0, 180)}`);
+    }
+    const publicFileUrl = cfg.publicUrl
+        ? `${cfg.publicUrl}/${encodeS3KeyPath(objectKey)}`
+        : `/api/media/file/${encodeS3KeyPath(objectKey)}`;
+    return { key: objectKey, url: publicFileUrl };
+}
+
 // ================= PUBLIC ENDPOINTS =================
 app.get('/healthz', (req, res) => res.status(200).send('OK'));
+
+// Stream private R2 objects cleanly when R2_PUBLIC_URL is not configured
+app.get('/api/media/file/*', async (req, res) => {
+    const cfg = getR2Config();
+    if (!cfg.enabled) return res.status(404).send('R2 storage not configured.');
+    const objectKey = decodeURIComponent(req.params[0] || '').replace(/^\/+/, '');
+    if (!objectKey || objectKey.includes('..')) return res.status(400).send('Invalid file key.');
+    try {
+        const signed = signR2Request({ method: 'GET', objectKey });
+        const upstream = await fetch(signed.url, { method: 'GET', headers: signed.headers });
+        if (!upstream.ok) return res.status(upstream.status).send('File not found.');
+        const ct = upstream.headers.get('content-type') || 'application/octet-stream';
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        res.setHeader('Content-Type', ct);
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.send(buf);
+    } catch (e) {
+        res.status(502).send('Media fetch error: ' + e.message);
+    }
+});
+
+// Upload Photo / Invoice / Repair Bill / Logo -> Cloudflare R2 (10 GB Free) with automatic inline fallback
+app.post('/api/media/upload', requireOperator, async (req, res) => {
+    const { dataUrl, folder } = req.body || {};
+    if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
+        return res.status(400).json({ success: false, error: 'Valid dataUrl payload required.' });
+    }
+
+    const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+    if (!match) {
+        return res.status(400).json({ success: false, error: 'Malformed base64 data URI.' });
+    }
+
+    const mimeType = match[1].toLowerCase();
+    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/svg+xml', 'image/gif', 'application/pdf'];
+    if (!allowedMimes.includes(mimeType)) {
+        return res.status(400).json({ success: false, error: `Unsupported file type: ${mimeType}` });
+    }
+
+    const buffer = Buffer.from(match[2], 'base64');
+    const cfg = getR2Config();
+
+    // If R2 is NOT configured yet, safely fall back to inline storage (with reasonable DB guard)
+    if (!cfg.enabled) {
+        if (buffer.length > 2.2 * 1024 * 1024) {
+            return res.status(413).json({ success: false, error: 'File exceeds 2 MB inline limit. Configure Cloudflare R2 (10 GB free) to upload up to 10 MB files.' });
+        }
+        return res.json({ success: true, storage: 'inline', url: dataUrl, sizeBytes: buffer.length });
+    }
+
+    // With Cloudflare R2 enabled, support up to 10 MB per file!
+    if (buffer.length > 10 * 1024 * 1024) {
+        return res.status(413).json({ success: false, error: 'File exceeds 10 MB limit.' });
+    }
+
+    const extMap = {
+        'image/jpeg': 'jpg',
+        'image/jpg': 'jpg',
+        'image/png': 'png',
+        'image/webp': 'webp',
+        'image/svg+xml': 'svg',
+        'image/gif': 'gif',
+        'application/pdf': 'pdf'
+    };
+    const ext = extMap[mimeType] || 'bin';
+    const safeFolder = ['photos', 'invoices', 'maintenance', 'logos'].includes(folder) ? folder : 'uploads';
+    const safeSlug = String(req.user.companySlug || 'ims').replace(/[^a-z0-9-]/gi, '').toLowerCase() || 'ims';
+    const objectKey = `${safeSlug}/${safeFolder}/${Date.now()}-${crypto.randomBytes(5).toString('hex')}.${ext}`;
+
+    try {
+        const uploaded = await uploadBufferToR2(objectKey, buffer, mimeType);
+        return res.json({
+            success: true,
+            storage: 'r2',
+            url: uploaded.url,
+            key: uploaded.key,
+            sizeBytes: buffer.length
+        });
+    } catch (e) {
+        console.error('[R2 Upload] Error:', e.message);
+        return res.status(502).json({ success: false, error: e.message });
+    }
+});
 
 app.get('/api/branding', async (req, res) => {
     const company = await resolveCompanyBySlug(req.query.company);
@@ -720,6 +903,12 @@ app.get('/api/db/status', async (req, res) => {
     const company = await resolveCompanyBySlug(req.query.company);
     const cid = company ? company.id : 'default';
     const companySettings = await getCompanySettings(cid);
+    const r2Cfg = getR2Config();
+    const mediaStorage = {
+        enabled: r2Cfg.enabled,
+        provider: r2Cfg.enabled ? 'cloudflare-r2' : 'inline-compressed',
+        label: r2Cfg.enabled ? 'Cloudflare R2 (10 GB Free Cloud Media)' : 'Database Inline (Auto-Compressed)'
+    };
 
     if (!pool) {
         return res.json({
@@ -727,6 +916,7 @@ app.get('/api/db/status', async (req, res) => {
             mode: 'local-server',
             multiTenant: true,
             storageLabel: 'Local Office Server DB (Multi-Company)',
+            mediaStorage,
             lanUrls,
             port: PORT,
             companySettings
@@ -739,13 +929,14 @@ app.get('/api/db/status', async (req, res) => {
             mode: 'neon-postgresql',
             multiTenant: true,
             storageLabel: 'Neon PostgreSQL Cloud (Multi-Company)',
+            mediaStorage,
             serverTime: result.rows[0].now,
             lanUrls,
             port: PORT,
             companySettings
         });
     } catch (e) {
-        return res.json({ connected: false, mode: 'neon-postgresql', error: 'Database temporarily unavailable', lanUrls });
+        return res.json({ connected: false, mode: 'neon-postgresql', error: 'Database temporarily unavailable', mediaStorage, lanUrls });
     }
 });
 
