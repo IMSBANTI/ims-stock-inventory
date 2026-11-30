@@ -1100,40 +1100,149 @@ function updateThemeIcon(theme) {
     }
 }
 
-// ================= FILE UPLOAD CONTROLLERS =================
-function handleFileUpload(e, type) {
+// ================= FILE UPLOAD & AUTO-COMPRESSION CONTROLLERS =================
+function formatBytesCompact(bytes) {
+    if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function estimateDataUrlBytes(dataUrl) {
+    if (!dataUrl || !dataUrl.includes(',')) return 0;
+    const b64 = dataUrl.split(',')[1] || '';
+    return Math.round((b64.length * 3) / 4);
+}
+
+function compressImageFile(file, { maxDim = 1024, quality = 0.78, preserveAlpha = false } = {}) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read selected image.'));
+        reader.onload = (evt) => {
+            const rawDataUrl = evt.target.result;
+            // Keep crisp vector SVGs untouched
+            if (file.type === 'image/svg+xml') {
+                return resolve({ dataUrl: rawDataUrl, outBytes: file.size });
+            }
+            const img = new Image();
+            img.onerror = () => resolve({ dataUrl: rawDataUrl, outBytes: file.size });
+            img.onload = () => {
+                let w = img.naturalWidth || img.width;
+                let h = img.naturalHeight || img.height;
+                if (w > maxDim || h > maxDim) {
+                    const scale = Math.min(maxDim / w, maxDim / h);
+                    w = Math.max(1, Math.round(w * scale));
+                    h = Math.max(1, Math.round(h * scale));
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                if (!preserveAlpha) {
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(0, 0, w, h);
+                }
+                ctx.drawImage(img, 0, 0, w, h);
+
+                let mime = preserveAlpha && (file.type === 'image/png' || file.type === 'image/webp') ? 'image/png' : 'image/jpeg';
+                let outUrl = mime === 'image/png' ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', quality);
+                let outBytes = estimateDataUrlBytes(outUrl);
+
+                // If alpha PNG is still heavy (> 350KB), re-encode smoothly as high-quality WebP or JPEG
+                if (mime === 'image/png' && outBytes > 350000) {
+                    const webpUrl = canvas.toDataURL('image/webp', 0.85);
+                    if (webpUrl.startsWith('data:image/webp') && estimateDataUrlBytes(webpUrl) < outBytes) {
+                        outUrl = webpUrl;
+                        outBytes = estimateDataUrlBytes(outUrl);
+                    }
+                }
+                // Step down JPEG quality gently if an unusually detailed photo is still > 350KB
+                if (mime === 'image/jpeg' && outBytes > 350000) {
+                    outUrl = canvas.toDataURL('image/jpeg', 0.65);
+                    outBytes = estimateDataUrlBytes(outUrl);
+                }
+                resolve({ dataUrl: outUrl, outBytes });
+            };
+            img.src = rawDataUrl;
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
+async function handleFileUpload(e, type) {
     const file = e.target.files[0];
     if (!file) return;
 
-    if (file.size > 800000) {
-        alert('Attached file size exceeds 800KB. Please upload a smaller image or compressed PDF.');
+    const isImage = file.type && file.type.startsWith('image/');
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+
+    if (!isImage && !isPdf) {
+        alert('Unsupported file type. Please upload an image (JPG/PNG/WebP) or PDF.');
         e.target.value = '';
         return;
     }
 
-    const reader = new FileReader();
-    reader.onload = function(evt) {
-        const base64 = evt.target.result;
+    if (isPdf && file.size > 2 * 1024 * 1024) {
+        alert('PDF exceeds the 2 MB limit. Please upload a smaller/compressed PDF or a photo of the document.');
+        e.target.value = '';
+        return;
+    }
+
+    const statusEl = type === 'photo'
+        ? DOM.photoFileStatus
+        : (type === 'invoice' ? DOM.invoiceFileStatus : DOM.maintInvoiceStatus);
+    if (statusEl) {
+        statusEl.textContent = isImage ? 'Compressing...' : 'Reading PDF...';
+        statusEl.style.color = 'var(--text-muted)';
+    }
+
+    try {
+        let finalDataUrl = '';
+        let badgeLabel = 'Attached ✓';
+
+        if (isImage) {
+            const opts = type === 'photo'
+                ? { maxDim: 1024, quality: 0.78, preserveAlpha: false }
+                : { maxDim: 1400, quality: 0.82, preserveAlpha: false };
+            const { dataUrl, outBytes } = await compressImageFile(file, opts);
+            finalDataUrl = dataUrl;
+            badgeLabel = `Attached ✓ (${formatBytesCompact(file.size)} → ${formatBytesCompact(outBytes)})`;
+        } else {
+            finalDataUrl = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onerror = () => reject(new Error('Failed to read PDF.'));
+                reader.onload = (evt) => resolve(evt.target.result);
+                reader.readAsDataURL(file);
+            });
+            badgeLabel = `PDF Attached ✓ (${formatBytesCompact(file.size)})`;
+        }
+
         if (type === 'photo') {
-            tempAttachedPhoto = base64;
-            DOM.photoFileStatus.textContent = 'Attached ✓';
-            DOM.photoFileStatus.style.color = 'var(--color-success)';
+            tempAttachedPhoto = finalDataUrl;
+            if (DOM.photoFileStatus) {
+                DOM.photoFileStatus.textContent = badgeLabel;
+                DOM.photoFileStatus.style.color = 'var(--color-success)';
+            }
             if (DOM.btnRemovePhoto) DOM.btnRemovePhoto.style.display = 'inline-flex';
         } else if (type === 'invoice') {
-            tempAttachedInvoice = base64;
-            DOM.invoiceFileStatus.textContent = 'Attached ✓';
-            DOM.invoiceFileStatus.style.color = 'var(--color-success)';
+            tempAttachedInvoice = finalDataUrl;
+            if (DOM.invoiceFileStatus) {
+                DOM.invoiceFileStatus.textContent = badgeLabel;
+                DOM.invoiceFileStatus.style.color = 'var(--color-success)';
+            }
             if (DOM.btnRemoveInvoice) DOM.btnRemoveInvoice.style.display = 'inline-flex';
         } else if (type === 'maint-invoice') {
-            tempMaintInvoice = base64;
+            tempMaintInvoice = finalDataUrl;
             if (DOM.maintInvoiceStatus) {
-                DOM.maintInvoiceStatus.textContent = 'Attached ✓';
+                DOM.maintInvoiceStatus.textContent = badgeLabel;
                 DOM.maintInvoiceStatus.style.color = 'var(--color-success)';
             }
             if (DOM.btnRemoveMaintInvoice) DOM.btnRemoveMaintInvoice.style.display = 'inline-flex';
         }
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+        alert('Could not process attached file: ' + err.message);
+        if (statusEl) statusEl.textContent = 'None';
+        e.target.value = '';
+    }
 }
 
 window.openPhotoLightbox = function() {
@@ -3562,25 +3671,30 @@ function importFullSystemBackup(e) {
 }
 
 // ================= CUSTOM CORPORATE LOGO =================
-function handleLogoUpload(e) {
+async function handleLogoUpload(e) {
     const file = e.target.files[0];
     if (!file) return;
-    if (file.size > 500000) {
-        alert('Logo file is too large. Please upload an image under 500KB.');
+    if (!file.type || !file.type.startsWith('image/')) {
+        alert('Please upload a valid image file (PNG, JPG, SVG, or WebP).');
         e.target.value = '';
         return;
     }
-    const reader = new FileReader();
-    reader.onload = async function(evt) {
-        const base64 = evt.target.result;
+
+    const statusEl = document.getElementById('brand-logo-status');
+    if (statusEl) {
+        statusEl.textContent = 'Optimizing logo...';
+        statusEl.style.color = 'var(--text-muted)';
+    }
+
+    try {
+        const { dataUrl: base64, outBytes } = await compressImageFile(file, { maxDim: 512, quality: 0.88, preserveAlpha: true });
         state.companySettings = Object.assign({}, getCompanySettings(), { logoDataUrl: base64 });
         try { localStorage.setItem('ims_custom_logo', base64); } catch {}
         saveStateLocally();
         applyCustomLogo(base64);
 
-        const statusEl = document.getElementById('brand-logo-status');
         if (statusEl) {
-            statusEl.textContent = `Custom logo uploaded (${file.name}) ✓`;
+            statusEl.textContent = `Logo uploaded ✓ (${formatBytesCompact(file.size)} → ${formatBytesCompact(outBytes)})`;
             statusEl.style.color = 'var(--color-success)';
         }
 
@@ -3596,9 +3710,11 @@ function handleLogoUpload(e) {
             }
         }
         logTransaction('Status Change', 'LOGO', 'Corporate Branding', 'Corporate logo customized by administrator.');
+    } catch (err) {
+        alert('Could not optimize logo: ' + err.message);
+    } finally {
         e.target.value = '';
-    };
-    reader.readAsDataURL(file);
+    }
 }
 
 async function resetCompanyLogo() {
