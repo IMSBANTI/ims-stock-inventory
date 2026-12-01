@@ -1381,12 +1381,22 @@ function confirmResetDatabase() {
 // ================= GENERAL UI CONTROLLER =================
 function switchTab(tabId) {
     if (typeof stopAllCameraScanners === 'function') stopAllCameraScanners();
+    if (typeof closeMobileDrawer === 'function') closeMobileDrawer();
     DOM.tabButtons.forEach(btn => {
         btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
     });
     DOM.tabContents.forEach(content => {
         content.classList.toggle('active', content.id === tabId);
     });
+    document.querySelectorAll('[data-mobile-tab]').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-mobile-tab') === tabId);
+    });
+    document.querySelectorAll('[data-mobile-nav]').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-mobile-nav') === tabId);
+    });
+    if (window.innerWidth <= 768) {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+    }
     if (tabId === 'dashboard-tab') {
         renderDashboardCharts();
     } else if (tabId === 'dispatch-tab') {
@@ -5332,6 +5342,7 @@ function applyCompanyBranding() {
     if (headerComp) headerComp.textContent = companyName;
     if (footerEl) footerEl.textContent = `${shortName} ${subtitle} © ${new Date().getFullYear()} • ${companyName}`;
     applyCustomLogo(getActiveLogoSrc(false));
+    if (typeof syncMobileShellUI === 'function') syncMobileShellUI();
 }
 
 function populateBrandingForm() {
@@ -5988,26 +5999,30 @@ function setupStage4Features() {
 
     // 2. 1-Tap Install App Button (Android Chrome / Desktop Edge & Chrome)
     const installBtn = document.getElementById('btn-pwa-install');
+    const mobileInstallBtn = document.getElementById('btn-mobile-install');
     window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
         deferredPwaPrompt = e;
-        if (installBtn && !window.imsDesktop) {
-            installBtn.style.display = 'inline-flex';
-        }
+        if (installBtn && !window.imsDesktop) installBtn.style.display = 'inline-flex';
+        if (mobileInstallBtn && !window.imsDesktop) mobileInstallBtn.style.display = 'flex';
     });
-    if (installBtn) {
-        installBtn.addEventListener('click', async () => {
-            if (!deferredPwaPrompt) return;
-            deferredPwaPrompt.prompt();
-            await deferredPwaPrompt.userChoice;
-            deferredPwaPrompt = null;
-            installBtn.style.display = 'none';
-        });
-    }
+    const triggerInstall = async () => {
+        if (!deferredPwaPrompt) return;
+        deferredPwaPrompt.prompt();
+        await deferredPwaPrompt.userChoice;
+        deferredPwaPrompt = null;
+        if (installBtn) installBtn.style.display = 'none';
+        if (mobileInstallBtn) mobileInstallBtn.style.display = 'none';
+    };
+    if (installBtn) installBtn.addEventListener('click', triggerInstall);
+    if (mobileInstallBtn) mobileInstallBtn.addEventListener('click', () => { closeMobileDrawer(); triggerInstall(); });
     window.addEventListener('appinstalled', () => {
         deferredPwaPrompt = null;
         if (installBtn) installBtn.style.display = 'none';
+        if (mobileInstallBtn) mobileInstallBtn.style.display = 'none';
     });
+
+    setupMobileShell();
 
     // 3. Multi-Company Login Workspace Code + Live Branding Preview
     const companyCodeInput = document.getElementById('login-company-code');
@@ -6122,4 +6137,109 @@ async function handleRegisterCompanySubmit(e) {
             submitBtn.textContent = 'Create & Launch Workspace';
         }
     }
+}
+
+
+// =========================================================================
+// POLISHED IMS-ERP MOBILE SHELL CONTROLLER (DRAWER, TOP BAR & 5-SLOT FAB)
+// =========================================================================
+function openMobileDrawer() {
+    syncMobileShellUI();
+    const drawer = document.getElementById('mobile-drawer');
+    const backdrop = document.getElementById('mobile-drawer-backdrop');
+    if (drawer) drawer.classList.add('active');
+    if (backdrop) backdrop.classList.add('active');
+}
+
+function closeMobileDrawer() {
+    const drawer = document.getElementById('mobile-drawer');
+    const backdrop = document.getElementById('mobile-drawer-backdrop');
+    if (drawer) drawer.classList.remove('active');
+    if (backdrop) backdrop.classList.remove('active');
+}
+
+function syncMobileShellUI() {
+    const cs = getCompanySettings();
+    const shortBrand = (cs.shortName || 'IMS').toUpperCase();
+    const fullBrand = cs.companyName || 'IMS Inventory';
+    const user = state.currentUser || {};
+    const fullName = user.fullName || user.username || (state.role || 'User');
+    const firstName = fullName.split(/\s+/)[0] || fullName;
+    const initial = (fullName.trim()[0] || 'U').toUpperCase();
+
+    const roleDescriptions = {
+        admin: 'Administrator (Full Access)',
+        storekeeper: 'Storekeeper (Scan In/Out & Stock)',
+        viewer: 'Viewer (Read-Only Access)'
+    };
+
+    const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setT('mobile-top-brand', shortBrand);
+    setT('mobile-user-avatar', initial);
+    setT('mobile-user-name', firstName);
+    setT('mobile-drawer-brand', fullBrand);
+    setT('mobile-drawer-subtitle', cs.subtitle || 'IT Asset & Storage Inventory');
+    setT('mobile-drawer-fullname', fullName);
+    setT('mobile-drawer-role-pill', roleDescriptions[state.role] || String(state.role || 'User').toUpperCase());
+    setT('mobile-drawer-ws-badge', (state.company && state.company.slug ? state.company.slug : shortBrand).toUpperCase());
+    setT('mobile-drawer-sync-pill', getSyncedBadgeText());
+
+    const logoEl = document.getElementById('mobile-drawer-logo');
+    if (logoEl) logoEl.src = getActiveLogoSrc(false);
+
+    const themeLbl = document.getElementById('mobile-theme-label');
+    if (themeLbl) themeLbl.textContent = state.theme === 'dark' ? 'Light Theme' : 'Dark Theme';
+}
+
+function setupMobileShell() {
+    const openBtn = document.getElementById('btn-mobile-menu-open');
+    const bottomMenuBtn = document.getElementById('btn-mobile-bottom-menu');
+    const userPillBtn = document.getElementById('mobile-user-pill');
+    const closeBtn = document.getElementById('btn-mobile-menu-close');
+    const backdrop = document.getElementById('mobile-drawer-backdrop');
+
+    if (openBtn) openBtn.addEventListener('click', openMobileDrawer);
+    if (bottomMenuBtn) bottomMenuBtn.addEventListener('click', openMobileDrawer);
+    if (userPillBtn) userPillBtn.addEventListener('click', openMobileDrawer);
+    if (closeBtn) closeBtn.addEventListener('click', closeMobileDrawer);
+    if (backdrop) backdrop.addEventListener('click', closeMobileDrawer);
+
+    document.querySelectorAll('[data-mobile-nav]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const target = btn.getAttribute('data-mobile-nav');
+            if (target === 'inventory-tab') resetInventoryFilters();
+            switchTab(target);
+        });
+    });
+
+    document.querySelectorAll('[data-mobile-tab]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const target = btn.getAttribute('data-mobile-tab');
+            if (target === 'inventory-tab') resetInventoryFilters();
+            switchTab(target);
+        });
+    });
+
+    const mLogout = document.getElementById('btn-mobile-logout');
+    const mDrawerLogout = document.getElementById('btn-mobile-drawer-logout');
+    if (mLogout) mLogout.addEventListener('click', logoutUser);
+    if (mDrawerLogout) mDrawerLogout.addEventListener('click', () => { closeMobileDrawer(); logoutUser(); });
+
+    const mTheme = document.getElementById('btn-mobile-theme');
+    if (mTheme) mTheme.addEventListener('click', () => { toggleTheme(); syncMobileShellUI(); });
+
+    const mAddAsset = document.getElementById('btn-mobile-add-asset');
+    if (mAddAsset) mAddAsset.addEventListener('click', () => { closeMobileDrawer(); openAssetModal(); });
+
+    const mPrintLabels = document.getElementById('btn-mobile-print-labels');
+    if (mPrintLabels) {
+        mPrintLabels.addEventListener('click', () => {
+            closeMobileDrawer();
+            const active = state.assets.filter(a => a.status !== 'Retired');
+            if (active.length === 0) { alert('No active assets to print labels.'); return; }
+            printQRLabels(active);
+        });
+    }
+
+    syncMobileShellUI();
 }
