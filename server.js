@@ -706,7 +706,10 @@ function getR2Config() {
     const accessKeyId = String(process.env.R2_ACCESS_KEY_ID || '').trim();
     const secretAccessKey = String(process.env.R2_SECRET_ACCESS_KEY || '').trim();
     const bucket = String(process.env.R2_BUCKET_NAME || '').trim();
-    const publicUrl = String(process.env.R2_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+    let publicUrl = String(process.env.R2_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+    if (publicUrl && !/^https?:\/\//i.test(publicUrl)) {
+        publicUrl = 'https://' + publicUrl;
+    }
     const enabled = Boolean(accountId && accessKeyId && secretAccessKey && bucket);
     return { enabled, accountId, accessKeyId, secretAccessKey, bucket, publicUrl };
 }

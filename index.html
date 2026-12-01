@@ -1091,8 +1091,22 @@
         </div>
 
         <!-- Attached Media Photo -->
-        <div id="drawer-photo-container" style="display:none; text-align:center; border: 1px solid var(--border-color); border-radius: var(--radius-md); overflow:hidden; background:var(--bg-input);">
-            <img id="drawer-photo-img" src="" alt="Product Photo" style="width:100%; max-height:200px; object-fit:contain; transition: transform 0.3s; cursor: zoom-in;" onclick="openPhotoLightbox()">
+        <div id="drawer-photo-container" style="display:none; text-align:center; border: 1px solid var(--border-color); border-radius: var(--radius-md); overflow:hidden; background:var(--bg-input); position: relative;">
+            <img id="drawer-photo-img" src="" alt="Product Photo" style="width:100%; max-height:220px; object-fit:contain; transition: transform 0.3s; cursor: zoom-in; display:block;" onclick="openPhotoLightbox()">
+            <div style="font-size:11px; color:var(--text-muted); padding:4px 8px; border-top:1px solid var(--border-color);">Tap image to zoom full-screen</div>
+        </div>
+
+        <!-- 1-Tap Mobile Camera Snap for Device Photo & Purchase Voucher (Admin & Storekeeper) -->
+        <div class="operator-only" style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer; margin-bottom:0; justify-content:center; padding:8px 10px; font-size:12px;">
+                📷 Snap Device Photo
+                <input type="file" id="drawer-snap-photo-input" accept="image/*" capture="environment" style="display:none;">
+            </label>
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer; margin-bottom:0; justify-content:center; padding:8px 10px; font-size:12px;">
+                🧾 Snap Voucher
+                <input type="file" id="drawer-snap-voucher-input" accept="image/*" capture="environment" style="display:none;">
+            </label>
+            <div id="drawer-quick-upload-status" style="grid-column: span 2; display:none; font-size:11.5px; text-align:center; padding:4px 8px; border-radius:6px; background:var(--bg-input); color:var(--color-primary); font-weight:600;"></div>
         </div>
 
         <!-- Assignment Status Block -->
@@ -1216,11 +1230,22 @@
         </div>
     </div>
 
-    <!-- ================= IMAGE EXPAND / LIGHTBOX ================= -->
-    <div class="modal-overlay" id="lightbox-overlay" style="z-index: 300;" onclick="closeModal('lightbox-overlay')">
-        <div style="position:relative; max-width:90%; max-height:90%;">
-            <img id="lightbox-img" src="" alt="Expanded Image" style="max-width:100%; max-height:80vh; border-radius:var(--radius-md); box-shadow:var(--shadow-lg);">
-            <button class="drawer-close" style="position:absolute; top:-40px; right:0; color:#fff; font-size:32px;">&times;</button>
+    <!-- ================= IN-APP IMAGE & VOUCHER / PDF LIGHTBOX VIEWER ================= -->
+    <div class="modal-overlay" id="lightbox-overlay" style="z-index: 600;" onclick="if(event.target === this) closeModal('lightbox-overlay')">
+        <div class="modal-card" style="width: 780px; max-width: 96vw; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;" onclick="event.stopPropagation()">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
+                <strong id="lightbox-title" style="font-size: 14.5px; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Attachment Preview</strong>
+                <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                    <a id="lightbox-download-link" href="#" download class="btn btn-secondary btn-sm" style="padding: 5px 10px; font-size: 12px; text-decoration: none;">⬇️ Save</a>
+                    <a id="lightbox-external-link" href="#" target="_blank" rel="noopener" class="btn btn-secondary btn-sm" style="padding: 5px 10px; font-size: 12px; text-decoration: none;">↗ Open</a>
+                    <button type="button" class="drawer-close" style="font-size: 26px; padding: 0 4px;" onclick="closeModal('lightbox-overlay')">&times;</button>
+                </div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: center; background: var(--bg-input); border-radius: var(--radius-sm); overflow: hidden; min-height: 240px; max-height: 75vh;">
+                <img id="lightbox-img" src="" alt="Preview" style="max-width: 100%; max-height: 74vh; object-fit: contain; display: none;">
+                <iframe id="lightbox-pdf-frame" src="" title="Document Preview" style="width: 100%; height: 72vh; border: none; display: none; background: #fff;"></iframe>
+                <div id="lightbox-error-msg" style="display: none; padding: 24px; text-align: center; color: var(--text-secondary); font-size: 13px;">Could not preview this file inline. Tap <strong>Open</strong> or <strong>Save</strong> above.</div>
+            </div>
         </div>
     </div>
 
@@ -1327,30 +1352,44 @@
                     <div class="form-group-row">
                         <div class="form-group">
                             <label class="form-label" style="display:flex; justify-content:space-between; align-items:center;">
-                                <span>Upload Device Picture</span>
+                                <span>Device Picture</span>
                                 <span style="display:flex; align-items:center; gap:6px;">
                                     <span id="photo-file-status" style="font-size:11px; color:var(--text-muted);">None</span>
                                     <button type="button" id="btn-remove-photo" class="btn-remove-attachment" style="display:none;" title="Remove photo">&times;</button>
                                 </span>
                             </label>
-                            <label class="file-upload-zone" id="photo-upload-zone">
-                                <span>📷 Click or snap photo (Auto-compressed)</span>
-                                <input type="file" id="asset-photo-input" accept="image/*" style="display: none;">
-                            </label>
+                            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                                <label class="file-upload-zone" style="min-height:56px; padding:10px 8px;">
+                                    <span>📷 Take Photo</span>
+                                    <input type="file" id="asset-photo-camera" accept="image/*" capture="environment" style="display: none;">
+                                </label>
+                                <label class="file-upload-zone" id="photo-upload-zone" style="min-height:56px; padding:10px 8px;">
+                                    <span>📁 Choose File</span>
+                                    <input type="file" id="asset-photo-input" accept="image/*" style="display: none;">
+                                </label>
+                            </div>
+                            <img id="photo-upload-preview" src="" alt="Device Preview" style="display:none; width:100%; max-height:110px; object-fit:contain; margin-top:8px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-input);">
                         </div>
                         
                         <div class="form-group">
                             <label class="form-label" style="display:flex; justify-content:space-between; align-items:center;">
-                                <span>Upload Invoice Document</span>
+                                <span>Purchase Voucher / Invoice</span>
                                 <span style="display:flex; align-items:center; gap:6px;">
                                     <span id="invoice-file-status" style="font-size:11px; color:var(--text-muted);">None</span>
                                     <button type="button" id="btn-remove-invoice" class="btn-remove-attachment" style="display:none;" title="Remove invoice">&times;</button>
                                 </span>
                             </label>
-                            <label class="file-upload-zone" id="invoice-upload-zone">
-                                <span>📄 Attach invoice (Photo auto-compressed / PDF ≤2MB)</span>
-                                <input type="file" id="asset-invoice-input" accept="image/*,application/pdf" style="display: none;">
-                            </label>
+                            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                                <label class="file-upload-zone" style="min-height:56px; padding:10px 8px;">
+                                    <span>📷 Snap Voucher</span>
+                                    <input type="file" id="asset-invoice-camera" accept="image/*" capture="environment" style="display: none;">
+                                </label>
+                                <label class="file-upload-zone" id="invoice-upload-zone" style="min-height:56px; padding:10px 8px;">
+                                    <span>📄 File / PDF</span>
+                                    <input type="file" id="asset-invoice-input" accept="image/*,application/pdf" style="display: none;">
+                                </label>
+                            </div>
+                            <img id="invoice-upload-preview" src="" alt="Voucher Preview" style="display:none; width:100%; max-height:110px; object-fit:contain; margin-top:8px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-input);">
                         </div>
                     </div>
                 </div>
@@ -1470,16 +1509,22 @@
                 <!-- Optional Repair Invoice / Bill Upload -->
                 <div class="form-group">
                     <label class="form-label" style="display:flex; justify-content:space-between; align-items:center;">
-                        <span>Repair Bill / Invoice (Optional, Max 800KB)</span>
+                        <span>Repair Bill / Voucher (Optional)</span>
                         <span style="display:flex; align-items:center; gap:6px;">
                             <span id="maint-invoice-status" style="font-size:11px; color:var(--text-muted);">None</span>
                             <button type="button" id="btn-remove-maint-invoice" class="btn-remove-attachment" style="display:none;" title="Remove repair invoice">&times;</button>
                         </span>
                     </label>
-                    <label class="file-upload-zone" style="min-height: 54px; padding: 10px;">
-                        <span>📄 Click to attach repair invoice (PDF or Image)</span>
-                        <input type="file" id="maint-invoice-input" accept="image/*,application/pdf" style="display: none;">
-                    </label>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                        <label class="file-upload-zone" style="min-height: 50px; padding: 10px 8px;">
+                            <span>📷 Snap Bill Photo</span>
+                            <input type="file" id="maint-invoice-camera" accept="image/*" capture="environment" style="display: none;">
+                        </label>
+                        <label class="file-upload-zone" style="min-height: 50px; padding: 10px 8px;">
+                            <span>📄 Attach File / PDF</span>
+                            <input type="file" id="maint-invoice-input" accept="image/*,application/pdf" style="display: none;">
+                        </label>
+                    </div>
                 </div>
 
                 <div class="modal-footer">
