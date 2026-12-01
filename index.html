@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="manifest" href="manifest.json">
     <link rel="icon" type="image/png" href="image/IMS-Logo-C.png">
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=16">
     <!-- Chart.js for data visualization -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <!-- Lightweight QR Generator (for stick-on asset labels) -->
@@ -1093,7 +1093,13 @@
         <!-- Attached Media Photo -->
         <div id="drawer-photo-container" style="display:none; text-align:center; border: 1px solid var(--border-color); border-radius: var(--radius-md); overflow:hidden; background:var(--bg-input); position: relative;">
             <img id="drawer-photo-img" src="" alt="Product Photo" style="width:100%; max-height:220px; object-fit:contain; transition: transform 0.3s; cursor: zoom-in; display:block;" onclick="openPhotoLightbox()">
-            <div style="font-size:11px; color:var(--text-muted); padding:4px 8px; border-top:1px solid var(--border-color);">Tap image to zoom full-screen</div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; border-top:1px solid var(--border-color); background: var(--bg-card);">
+                <span style="font-size:11px; color:var(--text-muted); cursor:pointer;" onclick="openPhotoLightbox()">Tap photo to zoom</span>
+                <div style="display:flex; gap:6px;">
+                    <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 10px; font-size:11.5px;" onclick="openPhotoLightbox()">🔍 Enlarge</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="drawer-photo-download-btn" style="padding:4px 10px; font-size:11.5px;">⬇️ Download</button>
+                </div>
+            </div>
         </div>
 
         <!-- 1-Tap Mobile Camera Snap for Device Photo & Purchase Voucher (Admin & Storekeeper) -->
@@ -1233,28 +1239,31 @@
         </div>
     </div>
 
-    <!-- ================= IN-APP IMAGE & VOUCHER / PDF LIGHTBOX VIEWER ================= -->
-    <div class="modal-overlay" id="lightbox-overlay" style="z-index: 600;" onclick="if(event.target === this) closeModal('lightbox-overlay')">
-        <div class="modal-card" style="width: 860px; max-width: 96vw; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;" onclick="event.stopPropagation()">
-            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px; flex-wrap: wrap;">
-                <strong id="lightbox-title" style="font-size: 14px; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px;">Attachment Preview</strong>
-                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+    <!-- ================= FULL-SCREEN IMAGE & VOUCHER / PDF LIGHTBOX VIEWER ================= -->
+    <div class="modal-overlay lightbox-fullscreen-overlay" id="lightbox-overlay" style="z-index: 950;" onclick="if(event.target === this) closeModal('lightbox-overlay')">
+        <div class="modal-card lightbox-fullscreen-card" onclick="event.stopPropagation()">
+            <div class="lightbox-toolbar">
+                <strong id="lightbox-title" class="lightbox-title">Attachment Preview</strong>
+                <div class="lightbox-actions">
                     <div id="lightbox-zoom-controls" style="display: inline-flex; align-items: center; gap: 4px;">
-                        <button type="button" class="btn btn-secondary btn-sm" id="btn-lightbox-zoom-out" style="padding: 5px 9px; font-size: 12px;" title="Zoom Out">🔍−</button>
-                        <button type="button" class="btn btn-secondary btn-sm" id="btn-lightbox-zoom-reset" style="padding: 5px 8px; font-size: 11.5px; min-width: 48px;" title="Reset Zoom">100%</button>
-                        <button type="button" class="btn btn-secondary btn-sm" id="btn-lightbox-zoom-in" style="padding: 5px 9px; font-size: 12px;" title="Enlarge / Zoom In">🔍+</button>
+                        <button type="button" class="btn btn-secondary btn-sm lightbox-btn" id="btn-lightbox-zoom-out" title="Zoom Out">🔍−</button>
+                        <button type="button" class="btn btn-secondary btn-sm lightbox-btn" id="btn-lightbox-zoom-reset" style="min-width: 50px;" title="Reset Zoom">100%</button>
+                        <button type="button" class="btn btn-secondary btn-sm lightbox-btn" id="btn-lightbox-zoom-in" title="Enlarge / Zoom In">🔍+</button>
                     </div>
-                    <button type="button" class="btn btn-primary btn-sm" id="btn-lightbox-download" style="padding: 5px 11px; font-size: 12px;">⬇️ Download</button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="btn-lightbox-print" style="padding: 5px 10px; font-size: 12px;">🖨️ Print</button>
-                    <button type="button" class="drawer-close" style="font-size: 26px; padding: 0 4px;" onclick="closeModal('lightbox-overlay')">&times;</button>
+                    <button type="button" class="btn btn-primary btn-sm lightbox-btn" id="btn-lightbox-download">⬇️ Download</button>
+                    <button type="button" class="btn btn-secondary btn-sm lightbox-btn" id="btn-lightbox-print">🖨️ Print</button>
+                    <button type="button" class="btn btn-secondary btn-sm lightbox-btn" id="btn-lightbox-open-raw" title="Open Full Image in Browser Tab">↗️ Full</button>
+                    <button type="button" class="drawer-close lightbox-close-btn" onclick="closeModal('lightbox-overlay')" aria-label="Close viewer">&times;</button>
                 </div>
             </div>
-            <div id="lightbox-stage" style="display: flex; align-items: center; justify-content: center; background: var(--bg-input); border-radius: var(--radius-sm); overflow: auto; min-height: 260px; max-height: 75vh; -webkit-overflow-scrolling: touch; padding: 8px;">
-                <img id="lightbox-img" src="" alt="Preview" style="max-width: 100%; max-height: 72vh; height: auto; flex-shrink: 0; object-fit: contain; display: none; cursor: zoom-in; transition: width 0.18s ease;">
-                <iframe id="lightbox-pdf-frame" src="" title="Document Preview" style="width: 100%; height: 72vh; border: none; display: none; background: #fff;"></iframe>
-                <div id="lightbox-error-msg" style="display: none; padding: 24px; text-align: center; color: var(--text-secondary); font-size: 13px;">Could not preview this file inline. Tap <strong>Download</strong> above to save it.</div>
+            <div id="lightbox-stage" class="lightbox-stage">
+                <div id="lightbox-canvas" class="lightbox-canvas">
+                    <img id="lightbox-img" src="" alt="Preview" class="lightbox-img" style="display: none;">
+                </div>
+                <iframe id="lightbox-pdf-frame" src="" title="Document Preview" style="width: 100%; height: 100%; border: none; display: none; background: #fff;"></iframe>
+                <div id="lightbox-error-msg" style="display: none; padding: 24px; text-align: center; color: #e5e7eb; font-size: 13px;">Could not preview this file inline. Tap <strong>⬇️ Download</strong> above to save it.</div>
             </div>
-            <div id="lightbox-hint" style="font-size: 11px; color: var(--text-muted); text-align: center;">Tip: Tap the picture or click 🔍+ to enlarge &amp; scroll around to read bill details.</div>
+            <div id="lightbox-hint" class="lightbox-hint">Pinch with 2 fingers, tap image, or press 🔍+ to enlarge up to 500% &amp; drag to read details.</div>
         </div>
     </div>
 
@@ -1377,7 +1386,7 @@
                                     <input type="file" id="asset-photo-input" accept="image/*" style="display: none;">
                                 </label>
                             </div>
-                            <img id="photo-upload-preview" src="" alt="Device Preview" style="display:none; width:100%; max-height:110px; object-fit:contain; margin-top:8px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-input);">
+                            <img id="photo-upload-preview" src="" alt="Device Preview" title="Tap to enlarge" onclick="if(this.src) openMediaViewerModal(this.src, '📷 Device Photo Preview', 'IMS_Device_Photo')" style="display:none; width:100%; max-height:110px; object-fit:contain; margin-top:8px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-input); cursor:zoom-in;">
                         </div>
                         
                         <div class="form-group">
@@ -1398,7 +1407,7 @@
                                     <input type="file" id="asset-invoice-input" accept="image/*,application/pdf" style="display: none;">
                                 </label>
                             </div>
-                            <img id="invoice-upload-preview" src="" alt="Voucher Preview" style="display:none; width:100%; max-height:110px; object-fit:contain; margin-top:8px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-input);">
+                            <img id="invoice-upload-preview" src="" alt="Voucher Preview" title="Tap to enlarge" onclick="if(this.src) openMediaViewerModal(this.src, '📄 Voucher / Bill Preview', 'IMS_Voucher_Bill')" style="display:none; width:100%; max-height:110px; object-fit:contain; margin-top:8px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-input); cursor:zoom-in;">
                         </div>
                     </div>
                 </div>
@@ -1812,7 +1821,7 @@
     </div>
 
     <!-- Script Seeding + Engine -->
-    <script src="demo-data.js"></script>
-    <script src="app.js"></script>
+    <script src="demo-data.js?v=16"></script>
+    <script src="app.js?v=16"></script>
 </body>
 </html>

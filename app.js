@@ -1448,32 +1448,132 @@ window.downloadMediaAttachment = function(src, baseName = 'IMS_Attachment') {
     }
 };
 
-function applyLightboxZoom(nextZoom) {
-    lightboxZoomLevel = Math.max(1, Math.min(3.5, Math.round(nextZoom * 100) / 100));
+let lightboxBaseFitWidth = 0;
+let lightboxGesturesBound = false;
+let lightboxJustDragged = false;
+
+function computeLightboxBaseFitWidth() {
+    const imgEl = document.getElementById('lightbox-img');
+    const stage = document.getElementById('lightbox-stage');
+    if (!imgEl || !stage) return 320;
+    const stageW = Math.max(240, stage.clientWidth - 24);
+    const stageH = Math.max(240, stage.clientHeight - 24);
+    const natW = imgEl.naturalWidth || stageW;
+    const natH = imgEl.naturalHeight || stageH;
+    const scale = Math.min(stageW / natW, stageH / natH, 1.5);
+    return Math.max(220, Math.round(natW * scale));
+}
+
+function applyLightboxZoom(nextZoom, preserveCenter = true) {
+    const prevZoom = lightboxZoomLevel || 1;
+    lightboxZoomLevel = Math.max(1, Math.min(5, Math.round(nextZoom * 100) / 100));
     const imgEl = document.getElementById('lightbox-img');
     const stage = document.getElementById('lightbox-stage');
     const resetBtn = document.getElementById('btn-lightbox-zoom-reset');
     if (resetBtn) resetBtn.textContent = `${Math.round(lightboxZoomLevel * 100)}%`;
     if (!imgEl || !stage) return;
 
-    if (lightboxZoomLevel <= 1) {
-        imgEl.style.width = '';
-        imgEl.style.maxWidth = '100%';
-        imgEl.style.maxHeight = '72vh';
-        imgEl.style.height = 'auto';
-        imgEl.style.cursor = 'zoom-in';
-        stage.style.alignItems = 'center';
-        stage.style.justifyContent = 'center';
-    } else {
-        imgEl.style.maxWidth = 'none';
-        imgEl.style.maxHeight = 'none';
-        imgEl.style.height = 'auto';
-        imgEl.style.flexShrink = '0';
-        imgEl.style.width = `${Math.round(lightboxZoomLevel * 100)}%`;
-        imgEl.style.cursor = 'zoom-out';
-        stage.style.alignItems = 'flex-start';
-        stage.style.justifyContent = 'flex-start';
+    if (!lightboxBaseFitWidth || lightboxZoomLevel <= 1) {
+        lightboxBaseFitWidth = computeLightboxBaseFitWidth();
     }
+
+    // Record current viewport center ratio before resizing
+    const centerRatioX = stage.scrollWidth > 0 ? (stage.scrollLeft + stage.clientWidth / 2) / stage.scrollWidth : 0.5;
+    const centerRatioY = stage.scrollHeight > 0 ? (stage.scrollTop + stage.clientHeight / 2) / stage.scrollHeight : 0.5;
+
+    const targetWidthPx = Math.round(lightboxBaseFitWidth * lightboxZoomLevel);
+    imgEl.style.maxWidth = 'none';
+    imgEl.style.maxHeight = 'none';
+    imgEl.style.width = `${targetWidthPx}px`;
+    imgEl.style.height = 'auto';
+    imgEl.style.cursor = lightboxZoomLevel > 1 ? 'grab' : 'zoom-in';
+
+    if (lightboxZoomLevel <= 1) {
+        stage.scrollLeft = 0;
+        stage.scrollTop = 0;
+    } else if (preserveCenter && prevZoom !== lightboxZoomLevel) {
+        requestAnimationFrame(() => {
+            stage.scrollLeft = Math.max(0, Math.round(centerRatioX * stage.scrollWidth - stage.clientWidth / 2));
+            stage.scrollTop = Math.max(0, Math.round(centerRatioY * stage.scrollHeight - stage.clientHeight / 2));
+        });
+    }
+}
+
+function bindLightboxGestures() {
+    if (lightboxGesturesBound) return;
+    const stage = document.getElementById('lightbox-stage');
+    const imgEl = document.getElementById('lightbox-img');
+    if (!stage || !imgEl) return;
+    lightboxGesturesBound = true;
+
+    // 1. Mobile 2-finger pinch-to-zoom
+    let pinchStartDist = 0;
+    let pinchStartZoom = 1;
+    stage.addEventListener('touchstart', (e) => {
+        if (imgEl.style.display === 'none') return;
+        if (e.touches.length === 2) {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            pinchStartDist = Math.hypot(dx, dy);
+            pinchStartZoom = lightboxZoomLevel;
+        }
+    }, { passive: true });
+
+    stage.addEventListener('touchmove', (e) => {
+        if (imgEl.style.display === 'none') return;
+        if (e.touches.length === 2 && pinchStartDist > 10) {
+            e.preventDefault();
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            const dist = Math.hypot(dx, dy);
+            const ratio = dist / pinchStartDist;
+            applyLightboxZoom(pinchStartZoom * ratio, true);
+        }
+    }, { passive: false });
+
+    stage.addEventListener('touchend', () => {
+        pinchStartDist = 0;
+    }, { passive: true });
+
+    // 2. Desktop mouse-wheel zoom
+    stage.addEventListener('wheel', (e) => {
+        if (imgEl.style.display === 'none') return;
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.35 : -0.35;
+        applyLightboxZoom(lightboxZoomLevel + delta, true);
+    }, { passive: false });
+
+    // 3. Desktop click-and-drag pan when zoomed in
+    let isDragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let scrollStartX = 0;
+    let scrollStartY = 0;
+    stage.addEventListener('mousedown', (e) => {
+        if (lightboxZoomLevel <= 1 || imgEl.style.display === 'none') return;
+        isDragging = true;
+        lightboxJustDragged = false;
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+        scrollStartX = stage.scrollLeft;
+        scrollStartY = stage.scrollTop;
+        imgEl.style.cursor = 'grabbing';
+        e.preventDefault();
+    });
+    window.addEventListener('mousemove', (e) => {
+        if (!isDragging) return;
+        const dx = e.clientX - dragStartX;
+        const dy = e.clientY - dragStartY;
+        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) lightboxJustDragged = true;
+        stage.scrollLeft = scrollStartX - dx;
+        stage.scrollTop = scrollStartY - dy;
+    });
+    window.addEventListener('mouseup', () => {
+        if (!isDragging) return;
+        isDragging = false;
+        if (imgEl) imgEl.style.cursor = lightboxZoomLevel > 1 ? 'grab' : 'zoom-in';
+        setTimeout(() => { lightboxJustDragged = false; }, 60);
+    });
 }
 
 window.openMediaViewerModal = function(src, title = 'Attachment Preview', downloadName = 'IMS_Attachment') {
@@ -1484,8 +1584,10 @@ window.openMediaViewerModal = function(src, title = 'Attachment Preview', downlo
     }
     activeLightboxRawSrc = src;
     activeLightboxDownloadName = downloadName;
+    lightboxBaseFitWidth = 0;
 
     const titleEl = document.getElementById('lightbox-title');
+    const canvasEl = document.getElementById('lightbox-canvas');
     const imgEl = document.getElementById('lightbox-img');
     const pdfEl = document.getElementById('lightbox-pdf-frame');
     const errEl = document.getElementById('lightbox-error-msg');
@@ -1493,12 +1595,14 @@ window.openMediaViewerModal = function(src, title = 'Attachment Preview', downlo
     const hintEl = document.getElementById('lightbox-hint');
     const dlBtn = document.getElementById('btn-lightbox-download');
     const printBtn = document.getElementById('btn-lightbox-print');
+    const openRawBtn = document.getElementById('btn-lightbox-open-raw');
     const zIn = document.getElementById('btn-lightbox-zoom-in');
     const zOut = document.getElementById('btn-lightbox-zoom-out');
     const zReset = document.getElementById('btn-lightbox-zoom-reset');
 
     if (titleEl) titleEl.textContent = title;
-    if (imgEl) { imgEl.style.display = 'none'; imgEl.src = ''; }
+    if (imgEl) { imgEl.style.display = 'none'; imgEl.onload = null; imgEl.onerror = null; imgEl.src = ''; }
+    if (canvasEl) canvasEl.style.display = 'none';
     if (pdfEl) { pdfEl.style.display = 'none'; pdfEl.src = 'about:blank'; }
     if (errEl) errEl.style.display = 'none';
 
@@ -1520,6 +1624,7 @@ window.openMediaViewerModal = function(src, title = 'Attachment Preview', downlo
     }
 
     if (dlBtn) dlBtn.onclick = () => downloadMediaAttachment(activeLightboxRawSrc, activeLightboxDownloadName);
+    if (openRawBtn) openRawBtn.onclick = () => window.open(viewUrl, '_blank', 'noopener');
     if (printBtn) {
         printBtn.onclick = () => {
             if (isPdf) {
@@ -1534,6 +1639,9 @@ window.openMediaViewerModal = function(src, title = 'Attachment Preview', downlo
         };
     }
 
+    openModal('lightbox-overlay');
+    bindLightboxGestures();
+
     if (isPdf && pdfEl) {
         if (zoomGroup) zoomGroup.style.display = 'none';
         if (hintEl) hintEl.textContent = 'PDF Document Preview — tap ⬇️ Download to save to your device.';
@@ -1541,21 +1649,33 @@ window.openMediaViewerModal = function(src, title = 'Attachment Preview', downlo
         pdfEl.style.display = 'block';
     } else if (imgEl) {
         if (zoomGroup) zoomGroup.style.display = 'inline-flex';
-        if (hintEl) hintEl.textContent = 'Tip: Tap the image or click 🔍+ to enlarge & scroll around to read bill details.';
-        applyLightboxZoom(1);
-        imgEl.onclick = () => applyLightboxZoom(lightboxZoomLevel > 1 ? 1 : 2);
-        if (zIn) zIn.onclick = () => applyLightboxZoom(lightboxZoomLevel + 0.5);
-        if (zOut) zOut.onclick = () => applyLightboxZoom(lightboxZoomLevel - 0.5);
-        if (zReset) zReset.onclick = () => applyLightboxZoom(1);
+        if (canvasEl) canvasEl.style.display = 'flex';
+        if (hintEl) hintEl.textContent = 'Pinch with 2 fingers, tap image, scroll wheel, or press 🔍+ to enlarge up to 500%.';
+        imgEl.onclick = () => {
+            if (lightboxJustDragged) return;
+            applyLightboxZoom(lightboxZoomLevel > 1.1 ? 1 : 2.25, true);
+        };
+        if (zIn) zIn.onclick = () => applyLightboxZoom(lightboxZoomLevel + 0.6, true);
+        if (zOut) zOut.onclick = () => applyLightboxZoom(lightboxZoomLevel - 0.6, true);
+        if (zReset) zReset.onclick = () => applyLightboxZoom(1, false);
+        imgEl.onload = () => {
+            lightboxBaseFitWidth = 0;
+            applyLightboxZoom(1, false);
+        };
         imgEl.onerror = () => {
             imgEl.style.display = 'none';
+            if (canvasEl) canvasEl.style.display = 'none';
             if (errEl) errEl.style.display = 'block';
         };
-        imgEl.src = viewUrl;
         imgEl.style.display = 'block';
+        imgEl.src = viewUrl;
+        if (imgEl.complete && imgEl.naturalWidth > 0) {
+            requestAnimationFrame(() => {
+                lightboxBaseFitWidth = 0;
+                applyLightboxZoom(1, false);
+            });
+        }
     }
-
-    openModal('lightbox-overlay');
 };
 
 window.openPhotoLightbox = function() {
@@ -2588,13 +2708,17 @@ function openDrawer(assetId) {
     DOM.maintenanceFormAssetId.value = asset.id;
     DOM.maintenanceAssetDisplay.value = `${asset.name} (${asset.tag})`;
 
-    // Photo preview
+    // Photo preview & 1-tap direct download
+    const photoDlBtn = document.getElementById('drawer-photo-download-btn');
     if (asset.attachedPhoto) {
         DOM.drawerPhotoImg.onerror = () => {
             DOM.drawerPhotoImg.alt = 'Photo could not load (check R2 public URL or re-snap photo)';
         };
         DOM.drawerPhotoImg.src = asset.attachedPhoto;
         DOM.drawerPhotoContainer.style.display = 'block';
+        if (photoDlBtn) {
+            photoDlBtn.onclick = () => downloadMediaAttachment(asset.attachedPhoto, `IMS_Photo_${asset.tag || 'Device'}`);
+        }
     } else {
         DOM.drawerPhotoImg.src = '';
         DOM.drawerPhotoContainer.style.display = 'none';

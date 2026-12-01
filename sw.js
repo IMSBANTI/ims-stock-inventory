@@ -1,5 +1,5 @@
 // IMS Asset & Inventory Manager - Offline-Ready PWA Service Worker (Stage 4)
-const CACHE_NAME = 'ims-inventory-shell-v15';
+const CACHE_NAME = 'ims-inventory-shell-v16';
 const APP_SHELL_ASSETS = [
     '/',
     '/index.html',
