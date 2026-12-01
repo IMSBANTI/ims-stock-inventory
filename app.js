@@ -4357,10 +4357,25 @@ async function startCameraScanner(mode) {
     activeCameraTarget = mode;
 
     try {
-        activeCameraScanner = new Html5Qrcode(readerId);
+        const scannerOpts = {};
+        if (typeof Html5QrcodeSupportedFormats !== 'undefined') {
+            scannerOpts.formatsToSupport = [
+                Html5QrcodeSupportedFormats.QR_CODE,
+                Html5QrcodeSupportedFormats.CODE_128,
+                Html5QrcodeSupportedFormats.CODE_39,
+                Html5QrcodeSupportedFormats.EAN_13,
+                Html5QrcodeSupportedFormats.EAN_8,
+                Html5QrcodeSupportedFormats.UPC_A,
+                Html5QrcodeSupportedFormats.UPC_E,
+                Html5QrcodeSupportedFormats.ITF,
+                Html5QrcodeSupportedFormats.CODABAR
+            ].filter(v => v !== undefined);
+            scannerOpts.experimentalFeatures = { useBarCodeDetectorIfSupported: true };
+        }
+        activeCameraScanner = new Html5Qrcode(readerId, scannerOpts);
         await activeCameraScanner.start(
             { facingMode: 'environment' },
-            { fps: 10, qrbox: { width: 220, height: 180 } },
+            { fps: 12, qrbox: { width: 260, height: 150 } },
             (decodedText) => {
                 const now = Date.now();
                 const clean = (decodedText || '').trim();
@@ -4375,11 +4390,11 @@ async function startCameraScanner(mode) {
                     handleReturnScanCode(clean);
                 }
             },
-            () => { /* ignore per-frame no-QR noise */ }
+            () => { /* ignore per-frame no-barcode noise */ }
         );
         if (feedbackEl) {
             feedbackEl.className = 'scan-feedback-line ok';
-            feedbackEl.textContent = '📷 Camera active — point at any IMS QR or Barcode sticker.';
+            feedbackEl.textContent = '📷 Camera active — scan any 1D Barcode (Code-128 / Serial) or QR sticker.';
         }
     } catch (err) {
         console.error('Camera error:', err);
@@ -5106,7 +5121,51 @@ window.printDispatchChallan = function(dispatchId) {
     }
 };
 
-// ================= QR STICKER LABEL GENERATOR & BULK PRINTER =================
+// ================= QR & 1D CODE-128 BARCODE LABEL GENERATOR & BULK PRINTER =================
+const CODE128_PATTERNS = [
+    '212222','222122','222221','121223','121322','131222','122213','122312','132212','221213',
+    '221312','231212','112232','122132','122231','113222','123122','123221','223211','221132',
+    '221231','213212','223112','312131','311222','321122','321221','312212','322112','322211',
+    '212123','212321','232121','111323','131123','131321','112313','132113','132311','211313',
+    '231113','231311','112133','112331','132131','113123','113321','133121','313121','211331',
+    '231131','213113','213311','213131','311123','311321','331121','312113','312311','332111',
+    '314111','221411','431111','111224','111422','121124','121421','141122','141221','112214',
+    '112412','122114','122411','142112','142211','241211','221114','413111','241112','134111',
+    '111242','121142','121241','114212','124112','124211','411212','421112','421211','212141',
+    '214121','412121','111143','111341','131141','114113','114311','411113','411311','113141',
+    '114131','311141','411131','211412','211214','211232','2331112'
+];
+
+function generateCode128SvgTag(rawText) {
+    // Strip non-printable ASCII so Code-128B encoding is always 100% ISO-valid
+    const text = String(rawText || 'ITEM').replace(/[^\x20-\x7E]/g, '').trim() || 'ITEM';
+    const codes = [104]; // Start Code B
+    let checksum = 104;
+    for (let i = 0; i < text.length; i++) {
+        const val = text.charCodeAt(i) - 32;
+        codes.push(val);
+        checksum += val * (i + 1);
+    }
+    codes.push(checksum % 103);
+    codes.push(106); // Stop pattern
+
+    const quiet = 10;
+    let x = quiet;
+    let rects = '';
+    for (const c of codes) {
+        const pat = CODE128_PATTERNS[c];
+        for (let j = 0; j < pat.length; j++) {
+            const w = parseInt(pat[j], 10);
+            if (j % 2 === 0) {
+                rects += `<rect x="${x}" y="0" width="${w}" height="46" fill="#000"/>`;
+            }
+            x += w;
+        }
+    }
+    const totalW = x + quiet;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalW} 46" preserveAspectRatio="none" shape-rendering="crispEdges"><rect width="${totalW}" height="46" fill="#fff"/>${rects}</svg>`;
+}
+
 function generateQRCodeImgTag(text) {
     if (typeof qrcode === 'undefined') {
         return `<div style="width:68px;height:68px;border:1px solid #000;display:flex;align-items:center;justify-content:center;font-size:9px;">QR</div>`;
@@ -5124,15 +5183,22 @@ window.printQRLabels = function(assetsList) {
 
     const labelsHtml = assetsList.map(asset => {
         const codeVal = asset.tag || asset.sku || asset.id;
-        const svg = generateQRCodeImgTag(codeVal);
+        const qrSvg = generateQRCodeImgTag(codeVal);
+        const bcSvg = generateCode128SvgTag(codeVal);
         return `
             <div class="qr-sticker">
-                <div class="qr-code-box">${svg}</div>
-                <div class="qr-info">
-                    <div class="qr-company">${escapeHtml(shortBrand)} ASSET TAG</div>
-                    <div class="qr-tag">${escapeHtml(codeVal)}</div>
-                    <div class="qr-name">${escapeHtml(asset.name)}</div>
-                    <div class="qr-meta">${escapeHtml(asset.category || '')}${asset.serial ? ' • ' + escapeHtml(asset.serial) : (asset.location ? ' • ' + escapeHtml(asset.location) : '')}</div>
+                <div class="sticker-top">
+                    <div class="qr-code-box">${qrSvg}</div>
+                    <div class="qr-info">
+                        <div class="qr-company">${escapeHtml(shortBrand)} ASSET TAG</div>
+                        <div class="qr-tag">${escapeHtml(codeVal)}</div>
+                        <div class="qr-name">${escapeHtml(asset.name)}</div>
+                        <div class="qr-meta">${escapeHtml(asset.category || '')}${asset.serial ? ' • ' + escapeHtml(asset.serial) : (asset.location ? ' • ' + escapeHtml(asset.location) : '')}</div>
+                    </div>
+                </div>
+                <div class="barcode-box">
+                    ${bcSvg}
+                    <div class="barcode-caption">${escapeHtml(codeVal)}</div>
                 </div>
             </div>
         `;
@@ -5142,33 +5208,55 @@ window.printQRLabels = function(assetsList) {
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>IMS QR Asset Sticker Labels (${assetsList.length})</title>
+<title>${escapeHtml(shortBrand)} Barcode &amp; QR Asset Labels (${assetsList.length})</title>
 <style>
     * { box-sizing: border-box; }
     body { font-family: 'Segoe UI', Arial, sans-serif; margin: 0; padding: 16px; color: #111827; background: #f3f4f6; }
-    .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #111827; color: #fff; padding: 12px 18px; border-radius: 8px; margin-bottom: 16px; flex-wrap: wrap; }
-    .toolbar button { padding: 8px 14px; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px; }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #111827; color: #fff; padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+    .toolbar-group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .toolbar button { padding: 7px 12px; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 12.5px; }
     .btn-print { background: #ec2028; color: #fff; }
     .btn-mode { background: #374151; color: #fff; }
     .btn-mode.active { background: #06b6d4; color: #080c14; }
+    .sep { width: 1px; height: 22px; background: #4b5563; margin: 0 4px; }
 
     /* Mode 1: A4 Sticker Sheet Grid (3 columns) */
     .sheet { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; background: #fff; padding: 14px; border-radius: 8px; }
-    .qr-sticker { border: 1px dashed #9ca3af; border-radius: 6px; padding: 8px; display: flex; align-items: center; gap: 10px; background: #fff; page-break-inside: avoid; }
-    .qr-code-box { width: 64px; height: 64px; flex-shrink: 0; }
+    .qr-sticker { border: 1px dashed #9ca3af; border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; justify-content: center; gap: 6px; background: #fff; page-break-inside: avoid; }
+    .sticker-top { display: flex; align-items: center; gap: 10px; }
+    .qr-code-box { width: 62px; height: 62px; flex-shrink: 0; }
     .qr-code-box svg { width: 100%; height: 100%; display: block; }
-    .qr-info { min-width: 0; overflow: hidden; }
+    .qr-info { min-width: 0; overflow: hidden; flex: 1; }
     .qr-company { font-size: 8px; font-weight: 800; color: #ec2028; letter-spacing: 0.8px; }
-    .qr-tag { font-family: monospace; font-size: 14px; font-weight: 800; color: #111827; margin: 2px 0; }
+    .qr-tag { font-family: monospace; font-size: 13.5px; font-weight: 800; color: #111827; margin: 1px 0; }
     .qr-name { font-size: 11px; font-weight: 600; color: #1f2937; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .qr-meta { font-size: 9px; color: #6b7280; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+    .qr-meta { font-size: 9px; color: #6b7280; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
 
-    /* Mode 2: Thermal Label Printer (50mm x 30mm per page) */
+    .barcode-box { width: 100%; text-align: center; padding-top: 2px; }
+    .barcode-box svg { width: 100%; height: 34px; display: block; }
+    .barcode-caption { font-family: monospace; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; color: #111827; margin-top: 1px; }
+
+    /* Format Visibility Modes: Default = Both, QR-Only, Barcode-Only */
+    body.fmt-qr .barcode-box { display: none; }
+    body.fmt-barcode .qr-code-box { display: none; }
+    body.fmt-barcode .qr-info { text-align: center; }
+    body.fmt-barcode .qr-tag { display: none; }
+    body.fmt-barcode .barcode-box svg { height: 42px; }
+    body.fmt-both .barcode-caption { display: none; }
+    body.fmt-both .barcode-box svg { height: 26px; }
+    body.fmt-both .qr-code-box { width: 48px; height: 48px; }
+
+    /* Paper Mode 2: Thermal Label Printer (50mm x 30mm per sticker) */
     body.thermal-mode .sheet { display: block; background: transparent; padding: 0; }
-    body.thermal-mode .qr-sticker { width: 50mm; height: 30mm; margin: 0 auto 8px; border: 1px solid #d1d5db; padding: 2mm; gap: 2mm; page-break-after: always; }
-    body.thermal-mode .qr-code-box { width: 22mm; height: 22mm; }
-    body.thermal-mode .qr-tag { font-size: 11px; }
-    body.thermal-mode .qr-name { font-size: 9px; }
+    body.thermal-mode .qr-sticker { width: 50mm; height: 30mm; margin: 0 auto 8px; border: 1px solid #d1d5db; padding: 1.8mm 2mm; gap: 1.2mm; page-break-after: always; }
+    body.thermal-mode .qr-code-box { width: 20mm; height: 20mm; }
+    body.thermal-mode.fmt-both .qr-code-box { width: 13mm; height: 13mm; }
+    body.thermal-mode .qr-tag { font-size: 10.5px; }
+    body.thermal-mode .qr-name { font-size: 8.5px; }
+    body.thermal-mode .qr-meta { font-size: 7.5px; }
+    body.thermal-mode .barcode-box svg { height: 11mm; }
+    body.thermal-mode.fmt-both .barcode-box svg { height: 8mm; }
+    body.thermal-mode .barcode-caption { font-size: 8.5px; }
 
     @media print {
         body { padding: 0; background: #fff; }
@@ -5178,27 +5266,43 @@ window.printQRLabels = function(assetsList) {
     }
 </style>
 </head>
-<body>
+<body class="fmt-barcode">
     <div class="toolbar">
-        <div><strong>IMS QR Asset Labels</strong> — ${assetsList.length} sticker(s) ready to print &amp; scan</div>
-        <div style="display:flex; gap:8px;">
-            <button class="btn-mode active" id="m-a4" onclick="document.body.classList.remove('thermal-mode'); this.classList.add('active'); document.getElementById('m-th').classList.remove('active');">📄 A4 Sticker Sheet</button>
-            <button class="btn-mode" id="m-th" onclick="document.body.classList.add('thermal-mode'); this.classList.add('active'); document.getElementById('m-a4').classList.remove('active');">🏷️ Thermal 50×30mm</button>
-            <button class="btn-print" onclick="window.print()">🖨️ Print Labels</button>
+        <div><strong>${escapeHtml(shortBrand)} Asset Labels</strong> — ${assetsList.length} sticker(s)</div>
+        <div class="toolbar-group">
+            <button class="btn-mode active" id="f-bc" onclick="setFmt('fmt-barcode','f-bc')">▌▌▌ 1D Barcode</button>
+            <button class="btn-mode" id="f-qr" onclick="setFmt('fmt-qr','f-qr')">📱 QR Code</button>
+            <button class="btn-mode" id="f-both" onclick="setFmt('fmt-both','f-both')">📱 + ▌▌ Both</button>
+            <span class="sep"></span>
+            <button class="btn-mode active" id="m-a4" onclick="setPaper(false)">📄 A4 Sheet</button>
+            <button class="btn-mode" id="m-th" onclick="setPaper(true)">🏷️ Thermal 50×30mm</button>
+            <button class="btn-print" onclick="window.print()">🖨️ Print</button>
         </div>
     </div>
     <div class="sheet">${labelsHtml}</div>
+    <script>
+        function setFmt(cls, btnId) {
+            document.body.classList.remove('fmt-barcode', 'fmt-qr', 'fmt-both');
+            document.body.classList.add(cls);
+            ['f-bc','f-qr','f-both'].forEach(id => document.getElementById(id).classList.toggle('active', id === btnId));
+        }
+        function setPaper(isThermal) {
+            document.body.classList.toggle('thermal-mode', isThermal);
+            document.getElementById('m-a4').classList.toggle('active', !isThermal);
+            document.getElementById('m-th').classList.toggle('active', isThermal);
+        }
+    </script>
 </body>
 </html>`;
 
-    const win = window.open('', '_blank', 'width=940,height=760');
+    const win = window.open('', '_blank', 'width=980,height=780');
     if (win) {
         win.document.open();
         win.document.write(html);
         win.document.close();
         win.focus();
     } else {
-        alert('Popup blocked! Please allow popups for this site to print QR labels.');
+        alert('Popup blocked! Please allow popups for this site to print Barcode/QR labels.');
     }
 };
 
