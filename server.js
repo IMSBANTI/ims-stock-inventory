@@ -1087,6 +1087,127 @@ app.post('/api/companies/register', async (req, res) => {
     }
 });
 
+// ================= PLATFORM SUPER-ADMIN: REGISTERED COMPANIES DIRECTORY =================
+function requirePlatformAdmin(req, res, next) {
+    requireAdmin(req, res, () => {
+        if ((req.user.companyId || 'default') !== 'default') {
+            return res.status(403).json({ success: false, error: 'Platform administrator access (main IMS workspace) required.' });
+        }
+        next();
+    });
+}
+
+app.get('/api/admin/companies', requirePlatformAdmin, async (req, res) => {
+    try {
+        if (pool) {
+            const { rows } = await pool.query(`
+                SELECT
+                    c.id,
+                    c.slug,
+                    c.name,
+                    c.created_at,
+                    (SELECT COUNT(*)::int FROM ims_users u WHERE u.company_id = c.id) AS user_count,
+                    (SELECT COUNT(*)::int FROM ims_assets a WHERE a.company_id = c.id) AS asset_count,
+                    (SELECT COUNT(*)::int FROM ims_bulk_stock b WHERE b.company_id = c.id) AS bulk_count,
+                    (SELECT COUNT(*)::int FROM ims_dispatches d WHERE d.company_id = c.id) AS dispatch_count,
+                    (SELECT COUNT(*)::int FROM ims_vendors v WHERE v.company_id = c.id) AS vendor_count,
+                    (SELECT u.username FROM ims_users u WHERE u.company_id = c.id AND u.role = 'admin' ORDER BY u.created_at ASC LIMIT 1) AS admin_username,
+                    (SELECT u.full_name FROM ims_users u WHERE u.company_id = c.id AND u.role = 'admin' ORDER BY u.created_at ASC LIMIT 1) AS admin_name
+                FROM ims_companies c
+                ORDER BY (CASE WHEN c.id = 'default' THEN 0 ELSE 1 END), c.created_at DESC
+            `);
+            const companies = rows.map(r => ({
+                id: r.id,
+                slug: r.slug,
+                name: r.name,
+                isDefault: r.id === 'default',
+                createdAt: r.created_at,
+                userCount: r.user_count || 0,
+                assetCount: r.asset_count || 0,
+                bulkCount: r.bulk_count || 0,
+                dispatchCount: r.dispatch_count || 0,
+                vendorCount: r.vendor_count || 0,
+                adminUsername: r.admin_username || 'admin',
+                adminName: r.admin_name || ''
+            }));
+            return res.json({ success: true, companies });
+        }
+
+        const store = getLocalStore();
+        const companies = (store.companies || []).map(c => {
+            const t = store.tenants[c.id] || {};
+            const admin = (t.users || []).find(u => u.role === 'admin') || null;
+            return {
+                id: c.id,
+                slug: c.slug,
+                name: c.name,
+                isDefault: c.id === 'default',
+                createdAt: c.createdAt || null,
+                userCount: (t.users || []).length,
+                assetCount: (t.assets || []).length,
+                bulkCount: (t.bulkStock || []).length,
+                dispatchCount: (t.dispatches || []).length,
+                vendorCount: (t.vendors || []).length,
+                adminUsername: admin ? admin.username : 'admin',
+                adminName: admin ? admin.fullName : ''
+            };
+        }).sort((a, b) => {
+            if (a.isDefault) return -1;
+            if (b.isDefault) return 1;
+            return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+        });
+        return res.json({ success: true, companies });
+    } catch (e) {
+        return res.status(500).json({ success: false, error: e.message });
+    }
+});
+
+app.delete('/api/admin/companies/:companyId', requirePlatformAdmin, async (req, res) => {
+    const targetId = String(req.params.companyId || '').trim();
+    if (!targetId || targetId === 'default') {
+        return res.status(400).json({ success: false, error: 'Cannot delete the primary IMS workspace.' });
+    }
+    try {
+        if (pool) {
+            const client = await pool.connect();
+            try {
+                await client.query('BEGIN');
+                const check = await client.query(`SELECT id, slug, name FROM ims_companies WHERE id = $1 LIMIT 1`, [targetId]);
+                if (check.rows.length === 0) {
+                    await client.query('ROLLBACK');
+                    return res.status(404).json({ success: false, error: 'Company workspace not found.' });
+                }
+                await client.query(`DELETE FROM ims_transactions WHERE company_id = $1`, [targetId]);
+                await client.query(`DELETE FROM ims_maintenance WHERE company_id = $1`, [targetId]);
+                await client.query(`DELETE FROM ims_dispatches WHERE company_id = $1`, [targetId]);
+                await client.query(`DELETE FROM ims_bulk_stock WHERE company_id = $1`, [targetId]);
+                await client.query(`DELETE FROM ims_assets WHERE company_id = $1`, [targetId]);
+                await client.query(`DELETE FROM ims_vendors WHERE company_id = $1`, [targetId]);
+                await client.query(`DELETE FROM ims_users WHERE company_id = $1`, [targetId]);
+                await client.query(`DELETE FROM ims_settings WHERE key LIKE $1`, [`${targetId}::%`]);
+                await client.query(`DELETE FROM ims_companies WHERE id = $1`, [targetId]);
+                await client.query('COMMIT');
+                return res.json({ success: true, deleted: check.rows[0] });
+            } catch (err) {
+                await client.query('ROLLBACK');
+                throw err;
+            } finally {
+                client.release();
+            }
+        }
+
+        const store = getLocalStore();
+        const idx = (store.companies || []).findIndex(c => c.id === targetId);
+        if (idx === -1) return res.status(404).json({ success: false, error: 'Company workspace not found.' });
+        const [removed] = store.companies.splice(idx, 1);
+        delete store.tenants[targetId];
+        saveLocalStore();
+        return res.json({ success: true, deleted: removed });
+    } catch (e) {
+        return res.status(500).json({ success: false, error: e.message });
+    }
+});
+
 // ================= AUTHENTICATION & MULTI-USER RBAC =================
 app.post('/api/auth/login', async (req, res) => {
     const cleanUser = String(req.body.username || '').trim().toLowerCase();

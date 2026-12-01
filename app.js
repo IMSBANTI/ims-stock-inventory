@@ -633,6 +633,11 @@ function applyPrivilegeRestrictions() {
     if (logsTabBtn) logsTabBtn.style.display = state.canOperate ? 'flex' : 'none';
     if (settingsTabBtn) settingsTabBtn.style.display = state.isAdmin ? 'flex' : 'none';
 
+    const platformCompaniesCard = document.getElementById('platform-companies-card');
+    if (platformCompaniesCard) {
+        platformCompaniesCard.style.display = (typeof isPlatformAdmin === 'function' && isPlatformAdmin()) ? 'block' : 'none';
+    }
+
     const activeTab = document.querySelector('.tab-btn.active');
     if (activeTab) {
         const activeId = activeTab.getAttribute('data-tab');
@@ -1805,7 +1810,10 @@ function switchTab(tabId) {
         renderBulkStockTab();
     } else if (tabId === 'settings-tab' && state.isAdmin) {
         populateBrandingForm();
-        if (window.IMS_NEON_ACTIVE) loadTeamUsers();
+        if (window.IMS_NEON_ACTIVE) {
+            loadTeamUsers();
+            loadRegisteredCompanies();
+        }
     }
 }
 
@@ -5978,6 +5986,116 @@ window.deleteTeamUser = async function(id, username) {
     }
 };
 
+// ================= PLATFORM SUPER-ADMIN: REGISTERED COMPANIES DIRECTORY =================
+function isPlatformAdmin() {
+    if (!state.isAdmin) return false;
+    const comp = state.company || {};
+    return comp.id === 'default' || String(comp.slug || '').toLowerCase() === 'ims';
+}
+
+async function loadRegisteredCompanies() {
+    const card = document.getElementById('platform-companies-card');
+    const listEl = document.getElementById('platform-companies-list');
+    const countEl = document.getElementById('platform-companies-count');
+    if (!card || !listEl) return;
+
+    if (!isPlatformAdmin()) {
+        card.style.display = 'none';
+        return;
+    }
+
+    card.style.display = 'block';
+    listEl.innerHTML = '<div style="font-size:13px; color:var(--text-muted); padding:12px; text-align:center;">Loading registered companies...</div>';
+
+    try {
+        const res = await fetch('/api/admin/companies', { headers: getAuthHeaders() });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            listEl.innerHTML = `<div style="font-size:12.5px; color:var(--color-danger); padding:10px;">${escapeHtml(data.error || 'Could not load companies.')}</div>`;
+            return;
+        }
+        const companies = data.companies || [];
+        if (countEl) countEl.textContent = `${companies.length} ${companies.length === 1 ? 'Company' : 'Companies'}`;
+        renderRegisteredCompanies(companies);
+    } catch (err) {
+        listEl.innerHTML = `<div style="font-size:12.5px; color:var(--color-danger); padding:10px;">Network error: ${escapeHtml(err.message)}</div>`;
+    }
+}
+
+function renderRegisteredCompanies(companies) {
+    const listEl = document.getElementById('platform-companies-list');
+    if (!listEl) return;
+
+    if (!companies || companies.length === 0) {
+        listEl.innerHTML = '<div style="font-size:13px; color:var(--text-muted); padding:12px; text-align:center;">No companies registered yet.</div>';
+        return;
+    }
+
+    listEl.innerHTML = companies.map(c => {
+        const createdText = c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Default';
+        const safeId = escapeHtml(c.id).replace(/'/g, "\\'");
+        const safeSlug = escapeHtml(c.slug).replace(/'/g, "\\'");
+        const safeName = escapeHtml(c.name).replace(/'/g, "\\'");
+        const defaultBadge = c.isDefault
+            ? '<span class="status-badge status-available" style="font-size:10px; padding:2px 7px;">Main Workspace</span>'
+            : '<span class="status-badge status-assigned" style="font-size:10px; padding:2px 7px;">Client Workspace</span>';
+        const deleteBtn = c.isDefault
+            ? ''
+            : `<button type="button" class="btn btn-danger-outline btn-sm" style="padding:4px 9px; font-size:11px;" onclick="deleteCompanyWorkspace('${safeId}', '${safeSlug}', '${safeName}')">🗑️ Delete</button>`;
+
+        return `
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; background:var(--bg-input); border:1px solid var(--border-color); border-radius:var(--radius-md); padding:12px 14px;">
+                <div style="display:flex; flex-direction:column; gap:4px; min-width:200px; flex:1;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <strong style="font-size:14px; color:var(--text-primary);">${escapeHtml(c.name)}</strong>
+                        ${defaultBadge}
+                    </div>
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:12px; color:var(--text-secondary);">
+                        <span>Code: <code style="background:rgba(236,32,40,0.12); color:var(--color-primary); padding:1px 6px; border-radius:4px; font-weight:700;">${escapeHtml(c.slug)}</code></span>
+                        <span>Admin: <strong>${escapeHtml(c.adminUsername || 'admin')}</strong>${c.adminName ? ` (${escapeHtml(c.adminName)})` : ''}</span>
+                        <span>Created: ${escapeHtml(createdText)}</span>
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span class="asset-tag-pill" style="font-size:11px; padding:3px 8px;">👥 ${c.userCount} Users</span>
+                    <span class="asset-tag-pill" style="font-size:11px; padding:3px 8px;">💻 ${c.assetCount} Assets</span>
+                    <span class="asset-tag-pill" style="font-size:11px; padding:3px 8px;">📦 ${c.bulkCount} Bulk</span>
+                    <span class="asset-tag-pill" style="font-size:11px; padding:3px 8px;">🚚 ${c.dispatchCount} Dispatches</span>
+                    ${deleteBtn}
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+window.deleteCompanyWorkspace = async function(companyId, companySlug, companyName) {
+    if (!isPlatformAdmin()) return;
+    const typed = prompt(
+        `⚠️ PERMANENT DELETE WARNING!\n\nThis will permanently delete "${companyName}" (code: ${companySlug}) and ALL of its users, assets, bills, bulk stock, and logs.\n\nType the Workspace Code "${companySlug}" below to confirm:`
+    );
+    if (typed === null) return;
+    if (typed.trim().toLowerCase() !== String(companySlug).toLowerCase()) {
+        alert('Workspace Code did not match. Deletion cancelled.');
+        return;
+    }
+
+    try {
+        const res = await fetch(`/api/admin/companies/${encodeURIComponent(companyId)}`, {
+            method: 'DELETE',
+            headers: getAuthHeaders()
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            alert(data.error || 'Could not delete workspace.');
+            return;
+        }
+        alert(`✅ Workspace "${companyName}" (${companySlug}) has been permanently deleted.`);
+        await loadRegisteredCompanies();
+    } catch (err) {
+        alert('Error deleting workspace: ' + err.message);
+    }
+};
+
 // ================= 3. BULK / QUANTITY CONSUMABLE STOCK ENGINE =================
 function generateNextBulkSku() {
     let highest = 0;
@@ -6323,6 +6441,9 @@ function setupStage3EventListeners() {
 
     const createUserForm = document.getElementById('create-user-form');
     if (createUserForm) createUserForm.addEventListener('submit', handleCreateUser);
+
+    const refreshCompaniesBtn = document.getElementById('btn-refresh-companies');
+    if (refreshCompaniesBtn) refreshCompaniesBtn.addEventListener('click', loadRegisteredCompanies);
 
     const bulkAddBtn = document.getElementById('btn-add-bulk-item');
     if (bulkAddBtn) bulkAddBtn.addEventListener('click', () => openBulkItemModal());
