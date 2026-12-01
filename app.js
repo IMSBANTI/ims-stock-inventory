@@ -1401,6 +1401,80 @@ async function handleDrawerQuickSnap(e, kind) {
 }
 
 let activeLightboxBlobUrl = '';
+let activeLightboxRawSrc = '';
+let activeLightboxDownloadName = 'IMS_Attachment';
+let lightboxZoomLevel = 1;
+
+window.downloadMediaAttachment = function(src, baseName = 'IMS_Attachment') {
+    if (!src) return;
+    const cleanBase = String(baseName || 'IMS_Attachment').replace(/[^a-zA-Z0-9._-]/g, '_');
+
+    // Cross-origin Cloudflare R2 or server media URL -> use server attachment proxy for 100% reliable download on desktop & mobile!
+    if (/^https?:\/\//i.test(src) || src.startsWith('/api/media/')) {
+        const dlUrl = `/api/media/download?url=${encodeURIComponent(src)}&name=${encodeURIComponent(cleanBase)}`;
+        const a = document.createElement('a');
+        a.href = dlUrl;
+        a.download = cleanBase;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        return;
+    }
+
+    // Inline Base64 Data URI -> convert to Blob & trigger instant file download
+    if (src.startsWith('data:')) {
+        try {
+            const parts = src.split(',');
+            const mimeMatch = parts[0].match(/:(.*?);/);
+            const mimeType = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+            let ext = 'jpg';
+            if (mimeType.includes('pdf')) ext = 'pdf';
+            else if (mimeType.includes('png')) ext = 'png';
+            else if (mimeType.includes('webp')) ext = 'webp';
+            const bin = atob(parts[1]);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+            const a = document.createElement('a');
+            a.href = blobUrl;
+            a.download = `${cleanBase}.${ext}`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+        } catch (err) {
+            alert('Could not download file: ' + err.message);
+        }
+    }
+};
+
+function applyLightboxZoom(nextZoom) {
+    lightboxZoomLevel = Math.max(1, Math.min(3.5, Math.round(nextZoom * 100) / 100));
+    const imgEl = document.getElementById('lightbox-img');
+    const stage = document.getElementById('lightbox-stage');
+    const resetBtn = document.getElementById('btn-lightbox-zoom-reset');
+    if (resetBtn) resetBtn.textContent = `${Math.round(lightboxZoomLevel * 100)}%`;
+    if (!imgEl || !stage) return;
+
+    if (lightboxZoomLevel <= 1) {
+        imgEl.style.width = '';
+        imgEl.style.maxWidth = '100%';
+        imgEl.style.maxHeight = '72vh';
+        imgEl.style.height = 'auto';
+        imgEl.style.cursor = 'zoom-in';
+        stage.style.alignItems = 'center';
+        stage.style.justifyContent = 'center';
+    } else {
+        imgEl.style.maxWidth = 'none';
+        imgEl.style.maxHeight = 'none';
+        imgEl.style.height = 'auto';
+        imgEl.style.flexShrink = '0';
+        imgEl.style.width = `${Math.round(lightboxZoomLevel * 100)}%`;
+        imgEl.style.cursor = 'zoom-out';
+        stage.style.alignItems = 'flex-start';
+        stage.style.justifyContent = 'flex-start';
+    }
+}
 
 window.openMediaViewerModal = function(src, title = 'Attachment Preview', downloadName = 'IMS_Attachment') {
     if (!src) return;
@@ -1408,13 +1482,20 @@ window.openMediaViewerModal = function(src, title = 'Attachment Preview', downlo
         try { URL.revokeObjectURL(activeLightboxBlobUrl); } catch {}
         activeLightboxBlobUrl = '';
     }
+    activeLightboxRawSrc = src;
+    activeLightboxDownloadName = downloadName;
 
     const titleEl = document.getElementById('lightbox-title');
     const imgEl = document.getElementById('lightbox-img');
     const pdfEl = document.getElementById('lightbox-pdf-frame');
     const errEl = document.getElementById('lightbox-error-msg');
-    const dlLink = document.getElementById('lightbox-download-link');
-    const extLink = document.getElementById('lightbox-external-link');
+    const zoomGroup = document.getElementById('lightbox-zoom-controls');
+    const hintEl = document.getElementById('lightbox-hint');
+    const dlBtn = document.getElementById('btn-lightbox-download');
+    const printBtn = document.getElementById('btn-lightbox-print');
+    const zIn = document.getElementById('btn-lightbox-zoom-in');
+    const zOut = document.getElementById('btn-lightbox-zoom-out');
+    const zReset = document.getElementById('btn-lightbox-zoom-reset');
 
     if (titleEl) titleEl.textContent = title;
     if (imgEl) { imgEl.style.display = 'none'; imgEl.src = ''; }
@@ -1423,16 +1504,13 @@ window.openMediaViewerModal = function(src, title = 'Attachment Preview', downlo
 
     let viewUrl = src;
     let isPdf = /\.pdf(\?.*)?$/i.test(src) || src.startsWith('data:application/pdf');
-    let ext = isPdf ? 'pdf' : 'jpg';
 
     if (src.startsWith('data:')) {
         try {
             const parts = src.split(',');
             const mimeMatch = parts[0].match(/:(.*?);/);
             const mimeType = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
-            if (mimeType.includes('pdf')) { isPdf = true; ext = 'pdf'; }
-            else if (mimeType.includes('png')) ext = 'png';
-            else if (mimeType.includes('webp')) ext = 'webp';
+            if (mimeType.includes('pdf')) isPdf = true;
             const bin = atob(parts[1]);
             const bytes = new Uint8Array(bin.length);
             for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -1441,18 +1519,34 @@ window.openMediaViewerModal = function(src, title = 'Attachment Preview', downlo
         } catch {}
     }
 
-    if (dlLink) {
-        dlLink.href = viewUrl;
-        dlLink.download = `${downloadName}.${ext}`;
-    }
-    if (extLink) {
-        extLink.href = viewUrl;
+    if (dlBtn) dlBtn.onclick = () => downloadMediaAttachment(activeLightboxRawSrc, activeLightboxDownloadName);
+    if (printBtn) {
+        printBtn.onclick = () => {
+            if (isPdf) {
+                window.open(viewUrl, '_blank', 'noopener');
+            } else {
+                const pw = window.open('', '_blank', 'width=860,height=740');
+                if (pw) {
+                    pw.document.write(`<!DOCTYPE html><html><head><title>${escapeHtml(title)}</title><style>body{margin:0;display:flex;justify-content:center;align-items:center;min-height:100vh;background:#fff;}img{max-width:100%;height:auto;}</style></head><body><img src="${viewUrl}" onload="setTimeout(()=>window.print(),150)"></body></html>`);
+                    pw.document.close();
+                }
+            }
+        };
     }
 
     if (isPdf && pdfEl) {
+        if (zoomGroup) zoomGroup.style.display = 'none';
+        if (hintEl) hintEl.textContent = 'PDF Document Preview — tap ⬇️ Download to save to your device.';
         pdfEl.src = viewUrl;
         pdfEl.style.display = 'block';
     } else if (imgEl) {
+        if (zoomGroup) zoomGroup.style.display = 'inline-flex';
+        if (hintEl) hintEl.textContent = 'Tip: Tap the image or click 🔍+ to enlarge & scroll around to read bill details.';
+        applyLightboxZoom(1);
+        imgEl.onclick = () => applyLightboxZoom(lightboxZoomLevel > 1 ? 1 : 2);
+        if (zIn) zIn.onclick = () => applyLightboxZoom(lightboxZoomLevel + 0.5);
+        if (zOut) zOut.onclick = () => applyLightboxZoom(lightboxZoomLevel - 0.5);
+        if (zReset) zReset.onclick = () => applyLightboxZoom(1);
         imgEl.onerror = () => {
             imgEl.style.display = 'none';
             if (errEl) errEl.style.display = 'block';
@@ -2506,10 +2600,14 @@ function openDrawer(assetId) {
         DOM.drawerPhotoContainer.style.display = 'none';
     }
 
-    // Invoice preview
+    // Invoice preview & 1-tap direct download
+    const directDlBtn = document.getElementById('drawer-invoice-direct-download-btn');
     if (asset.attachedInvoice) {
         DOM.drawerInvoiceRow.style.display = 'flex';
         DOM.drawerInvoiceDownloadBtn.onclick = () => openInvoice(asset.attachedInvoice, asset.tag);
+        if (directDlBtn) {
+            directDlBtn.onclick = () => downloadMediaAttachment(asset.attachedInvoice, `IMS_Voucher_${asset.tag || 'Bill'}`);
+        }
     } else {
         DOM.drawerInvoiceRow.style.display = 'none';
     }
@@ -2654,7 +2752,10 @@ function openDrawer(assetId) {
             }
 
             const billBtnHtml = upg.attachedInvoice
-                ? `<div style="margin-top:6px;"><button type="button" class="btn btn-secondary btn-sm" style="padding:2px 8px; font-size:10.5px;" onclick="openMaintenanceInvoice('${safeUpgId}', event)">📄 View Repair Bill</button></div>`
+                ? `<div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">
+                        <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px; font-size:10.5px;" onclick="openMaintenanceInvoice('${safeUpgId}', event)">👁️ View Bill</button>
+                        <button type="button" class="btn btn-primary btn-sm" style="padding:3px 8px; font-size:10.5px;" onclick="downloadMaintenanceInvoice('${safeUpgId}', event)">⬇️ Download Bill</button>
+                   </div>`
                 : '';
 
             logItem.innerHTML = `
@@ -3220,6 +3321,14 @@ window.openMaintenanceInvoice = function(logId, event) {
     const log = state.maintenance.find(m => m.id === logId);
     if (log && log.attachedInvoice) {
         openInvoice(log.attachedInvoice, `${log.assetTag || 'REPAIR'}_${log.partReplaced || 'bill'}`);
+    }
+};
+
+window.downloadMaintenanceInvoice = function(logId, event) {
+    if (event) event.stopPropagation();
+    const log = state.maintenance.find(m => m.id === logId);
+    if (log && log.attachedInvoice) {
+        downloadMediaAttachment(log.attachedInvoice, `IMS_Repair_Bill_${log.assetTag || 'REPAIR'}_${log.partReplaced || 'bill'}`);
     }
 };
 

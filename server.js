@@ -826,6 +826,46 @@ app.get('/api/media/file/*', async (req, res) => {
     }
 });
 
+// Force-download R2 attachments with Content-Disposition: attachment (solves cross-origin browser download blocks)
+app.get('/api/media/download', async (req, res) => {
+    const cfg = getR2Config();
+    if (!cfg.enabled) return res.status(404).send('R2 storage not configured.');
+
+    const rawUrl = String(req.query.url || '').trim();
+    const rawName = String(req.query.name || 'IMS_Attachment').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'IMS_Attachment';
+
+    let objectKey = '';
+    const filePrefixIdx = rawUrl.indexOf('/api/media/file/');
+    if (filePrefixIdx !== -1 && (rawUrl.startsWith('/api/media/file/') || /^https?:\/\//i.test(rawUrl))) {
+        objectKey = decodeURIComponent(rawUrl.slice(filePrefixIdx + '/api/media/file/'.length)).replace(/^\/+/, '');
+    } else if (cfg.publicUrl && rawUrl.startsWith(cfg.publicUrl + '/')) {
+        objectKey = decodeURIComponent(rawUrl.slice(cfg.publicUrl.length + 1)).replace(/^\/+/, '');
+    } else {
+        return res.status(400).send('Invalid or unauthorized media URL.');
+    }
+
+    if (!objectKey || objectKey.includes('..')) return res.status(400).send('Invalid file key.');
+
+    try {
+        const signed = signR2Request({ method: 'GET', objectKey });
+        const upstream = await fetch(signed.url, { method: 'GET', headers: signed.headers });
+        if (!upstream.ok) return res.status(upstream.status).send('File not found.');
+
+        const ct = upstream.headers.get('content-type') || 'application/octet-stream';
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        const keyExtMatch = objectKey.match(/\.([a-z0-9]+)$/i);
+        const ext = keyExtMatch ? keyExtMatch[1].toLowerCase() : (ct.includes('pdf') ? 'pdf' : (ct.includes('png') ? 'png' : 'jpg'));
+        const finalName = rawName.toLowerCase().endsWith('.' + ext) ? rawName : `${rawName}.${ext}`;
+
+        res.setHeader('Content-Type', ct);
+        res.setHeader('Content-Disposition', `attachment; filename="${finalName}"`);
+        res.setHeader('Content-Length', buf.length);
+        res.send(buf);
+    } catch (e) {
+        res.status(502).send('Media download error: ' + e.message);
+    }
+});
+
 // Upload Photo / Invoice / Repair Bill / Logo -> Cloudflare R2 (10 GB Free) with automatic inline fallback
 app.post('/api/media/upload', requireOperator, async (req, res) => {
     const { dataUrl, folder } = req.body || {};
