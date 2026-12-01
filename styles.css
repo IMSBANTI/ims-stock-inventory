@@ -1557,6 +1557,12 @@ footer {
     grid-template-columns: 1fr 1fr;
     gap: 24px;
     width: 100%;
+    align-items: stretch;
+}
+.settings-grid-2col > .card-chart {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
 }
 
 /* Responsive Breakpoints for Tablets & Phones */
