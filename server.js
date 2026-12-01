@@ -492,6 +492,18 @@ async function initDb() {
                 await pool.query(`INSERT INTO ims_users (id, company_id, username, full_name, role, password_hash, active) VALUES ($1, 'default', $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, [u.id, u.username, u.fullName, u.role, u.passwordHash, u.active]);
             }
         }
+
+        // Optional Emergency Super-Admin Recovery via Render / Server Environment Variable
+        const recoveryPwd = String(process.env.ADMIN_RECOVERY_PASSWORD || '').trim();
+        if (recoveryPwd.length >= 4) {
+            const newHash = hashPassword(recoveryPwd);
+            const adm = await pool.query(`SELECT id, username FROM ims_users WHERE company_id = 'default' AND role = 'admin' ORDER BY created_at ASC LIMIT 1`);
+            if (adm.rows.length > 0) {
+                await pool.query(`UPDATE ims_users SET password_hash = $1, active = TRUE WHERE id = $2`, [newHash, adm.rows[0].id]);
+                console.warn(`⚠️ [RECOVERY] Main IMS admin ("${adm.rows[0].username}") password reset via ADMIN_RECOVERY_PASSWORD. Remove this env var after signing in!`);
+            }
+        }
+
         console.log('[Neon PostgreSQL] Stage 4 multi-tenant schema verified.');
     } catch (err) {
         console.error('[Neon PostgreSQL] Init error:', err.message);
@@ -499,6 +511,22 @@ async function initDb() {
 }
 
 initDb();
+
+// Local Office Server emergency admin recovery check
+if (!pool) {
+    const recoveryPwd = String(process.env.ADMIN_RECOVERY_PASSWORD || '').trim();
+    if (recoveryPwd.length >= 4) {
+        const store = getLocalStore();
+        const t = getLocalTenant('default');
+        const adm = (t.users || []).find(u => u.role === 'admin');
+        if (adm) {
+            adm.passwordHash = hashPassword(recoveryPwd);
+            adm.active = true;
+            saveLocalStore();
+            console.warn(`⚠️ [RECOVERY] Local main IMS admin ("${adm.username}") password reset via ADMIN_RECOVERY_PASSWORD.`);
+        }
+    }
+}
 
 // ================= MULTI-COMPANY DATA ACCESS LAYER =================
 async function resolveCompanyBySlug(rawSlug) {
@@ -1203,6 +1231,62 @@ app.delete('/api/admin/companies/:companyId', requirePlatformAdmin, async (req, 
         delete store.tenants[targetId];
         saveLocalStore();
         return res.json({ success: true, deleted: removed });
+    } catch (e) {
+        return res.status(500).json({ success: false, error: e.message });
+    }
+});
+
+// Platform Admin: Reset a company's primary Admin password (and ensure account is active)
+app.post('/api/admin/companies/:companyId/reset-admin-password', requirePlatformAdmin, async (req, res) => {
+    const targetId = String(req.params.companyId || '').trim();
+    const newPassword = String(req.body.newPassword || '').trim();
+    if (!targetId) return res.status(400).json({ success: false, error: 'Company ID is required.' });
+    if (newPassword.length < 4) return res.status(400).json({ success: false, error: 'New temporary password must be at least 4 characters.' });
+
+    try {
+        const newHash = hashPassword(newPassword);
+        if (pool) {
+            const cmp = await pool.query(`SELECT id, slug, name FROM ims_companies WHERE id = $1 LIMIT 1`, [targetId]);
+            if (cmp.rows.length === 0) return res.status(404).json({ success: false, error: 'Company workspace not found.' });
+
+            const adm = await pool.query(
+                `SELECT id, username, full_name FROM ims_users WHERE company_id = $1 AND role = 'admin' ORDER BY created_at ASC LIMIT 1`,
+                [targetId]
+            );
+            if (adm.rows.length === 0) {
+                // Edge case: workspace has no admin user — recreate a clean recovery admin
+                const newAdminId = 'USR-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+                await pool.query(
+                    `INSERT INTO ims_users (id, company_id, username, full_name, role, password_hash, active, created_at) VALUES ($1, $2, 'admin', 'Workspace Admin', 'admin', $3, TRUE, NOW())`,
+                    [newAdminId, targetId, newHash]
+                );
+                return res.json({ success: true, companySlug: cmp.rows[0].slug, companyName: cmp.rows[0].name, adminUsername: 'admin' });
+            }
+
+            await pool.query(`UPDATE ims_users SET password_hash = $1, active = TRUE WHERE id = $2`, [newHash, adm.rows[0].id]);
+            return res.json({
+                success: true,
+                companySlug: cmp.rows[0].slug,
+                companyName: cmp.rows[0].name,
+                adminUsername: adm.rows[0].username
+            });
+        }
+
+        const store = getLocalStore();
+        const cmp = (store.companies || []).find(c => c.id === targetId);
+        if (!cmp) return res.status(404).json({ success: false, error: 'Company workspace not found.' });
+        const t = getLocalTenant(targetId);
+        let adm = (t.users || []).find(u => u.role === 'admin');
+        if (!adm) {
+            adm = { id: 'USR-' + crypto.randomBytes(4).toString('hex').toUpperCase(), username: 'admin', fullName: 'Workspace Admin', role: 'admin', passwordHash: newHash, active: true, createdAt: new Date().toISOString() };
+            t.users = t.users || [];
+            t.users.push(adm);
+        } else {
+            adm.passwordHash = newHash;
+            adm.active = true;
+        }
+        saveLocalStore();
+        return res.json({ success: true, companySlug: cmp.slug, companyName: cmp.name, adminUsername: adm.username });
     } catch (e) {
         return res.status(500).json({ success: false, error: e.message });
     }

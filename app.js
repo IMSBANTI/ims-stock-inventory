@@ -6036,9 +6036,13 @@ function renderRegisteredCompanies(companies) {
         const safeId = escapeHtml(c.id).replace(/'/g, "\\'");
         const safeSlug = escapeHtml(c.slug).replace(/'/g, "\\'");
         const safeName = escapeHtml(c.name).replace(/'/g, "\\'");
+        const safeAdminUser = escapeHtml(c.adminUsername || 'admin').replace(/'/g, "\\'");
         const defaultBadge = c.isDefault
             ? '<span class="status-badge status-available" style="font-size:10px; padding:2px 7px;">Main Workspace</span>'
             : '<span class="status-badge status-assigned" style="font-size:10px; padding:2px 7px;">Client Workspace</span>';
+        const resetPwdBtn = c.isDefault
+            ? ''
+            : `<button type="button" class="btn btn-secondary btn-sm" style="padding:4px 9px; font-size:11px;" onclick="resetCompanyAdminPassword('${safeId}', '${safeSlug}', '${safeName}', '${safeAdminUser}')">🔑 Reset Password</button>`;
         const deleteBtn = c.isDefault
             ? ''
             : `<button type="button" class="btn btn-danger-outline btn-sm" style="padding:4px 9px; font-size:11px;" onclick="deleteCompanyWorkspace('${safeId}', '${safeSlug}', '${safeName}')">🗑️ Delete</button>`;
@@ -6061,12 +6065,44 @@ function renderRegisteredCompanies(companies) {
                     <span class="asset-tag-pill" style="font-size:11px; padding:3px 8px;">💻 ${c.assetCount} Assets</span>
                     <span class="asset-tag-pill" style="font-size:11px; padding:3px 8px;">📦 ${c.bulkCount} Bulk</span>
                     <span class="asset-tag-pill" style="font-size:11px; padding:3px 8px;">🚚 ${c.dispatchCount} Dispatches</span>
+                    ${resetPwdBtn}
                     ${deleteBtn}
                 </div>
             </div>
         `;
     }).join('');
 }
+
+window.resetCompanyAdminPassword = async function(companyId, companySlug, companyName, adminUsername) {
+    if (!isPlatformAdmin()) return;
+    const nextPwd = prompt(
+        `🔑 Reset Admin Password for "${companyName}"\n\nWorkspace Code: ${companySlug}\nAdmin Username: ${adminUsername}\n\nEnter a new temporary password (minimum 4 characters):`
+    );
+    if (nextPwd === null) return;
+    if (nextPwd.trim().length < 4) {
+        alert('Temporary password must be at least 4 characters.');
+        return;
+    }
+
+    try {
+        const res = await fetch(`/api/admin/companies/${encodeURIComponent(companyId)}/reset-admin-password`, {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ newPassword: nextPwd.trim() })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            alert(data.error || 'Could not reset admin password.');
+            return;
+        }
+        alert(
+            `✅ Admin password reset successfully!\n\nShare these login details with the company:\n• Workspace Code: ${data.companySlug}\n• Username: ${data.adminUsername}\n• Temporary Password: ${nextPwd.trim()}\n\n(Ask them to change it inside Settings after signing in.)`
+        );
+        await loadRegisteredCompanies();
+    } catch (err) {
+        alert('Error resetting admin password: ' + err.message);
+    }
+};
 
 window.deleteCompanyWorkspace = async function(companyId, companySlug, companyName) {
     if (!isPlatformAdmin()) return;
