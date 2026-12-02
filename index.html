@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="manifest" href="manifest.json">
     <link rel="icon" type="image/png" href="image/IMS-Logo-C.png">
-    <link rel="stylesheet" href="styles.css?v=18">
+    <link rel="stylesheet" href="styles.css?v=20">
     <!-- Chart.js for data visualization -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <!-- Lightweight QR Generator (for stick-on asset labels) -->
@@ -1109,29 +1109,40 @@
             <button class="drawer-close" id="drawer-close-btn">&times;</button>
         </div>
 
-        <!-- Attached Media Photo -->
+        <!-- Attached Media Photo Gallery -->
         <div id="drawer-photo-container" style="display:none; text-align:center; border: 1px solid var(--border-color); border-radius: var(--radius-md); overflow:hidden; background:var(--bg-input); position: relative;">
-            <img id="drawer-photo-img" src="" alt="Product Photo" style="width:100%; max-height:220px; object-fit:contain; transition: transform 0.3s; cursor: zoom-in; display:block;" onclick="openPhotoLightbox()">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; border-top:1px solid var(--border-color); background: var(--bg-card);">
-                <span style="font-size:11px; color:var(--text-muted); cursor:pointer;" onclick="openPhotoLightbox()">Tap photo to zoom</span>
-                <div style="display:flex; gap:6px;">
+            <div style="position: relative; background: var(--bg-input);">
+                <img id="drawer-photo-img" src="" alt="Product Photo" style="width:100%; max-height:230px; object-fit:contain; transition: transform 0.25s; cursor: zoom-in; display:block;" onclick="openPhotoLightbox()">
+                <span id="drawer-photo-counter" class="drawer-photo-badge" style="display:none;">1 / 1</span>
+                <button type="button" id="btn-drawer-photo-prev" class="drawer-photo-nav-btn left" style="display:none;" onclick="stepDrawerPhoto(-1)" aria-label="Previous photo">‹</button>
+                <button type="button" id="btn-drawer-photo-next" class="drawer-photo-nav-btn right" style="display:none;" onclick="stepDrawerPhoto(1)" aria-label="Next photo">›</button>
+            </div>
+            <div id="drawer-photo-thumbs" class="photo-gallery-thumbs" style="display:none;"></div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; border-top:1px solid var(--border-color); background: var(--bg-card); flex-wrap:wrap;">
+                <span id="drawer-photo-caption" style="font-size:11px; color:var(--text-muted); cursor:pointer;" onclick="openPhotoLightbox()">Tap photo to zoom</span>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
                     <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 10px; font-size:11.5px;" onclick="openPhotoLightbox()">🔍 Enlarge</button>
                     <button type="button" class="btn btn-primary btn-sm" id="drawer-photo-download-btn" style="padding:4px 10px; font-size:11.5px;">⬇️ Download</button>
+                    <button type="button" class="btn btn-danger-outline btn-sm operator-only" id="drawer-photo-remove-btn" style="padding:4px 8px; font-size:11.5px;" title="Remove current photo">🗑️</button>
                 </div>
             </div>
         </div>
 
-        <!-- 1-Tap Mobile Camera Snap for Device Photo & Purchase Voucher (Admin & Storekeeper) -->
-        <div class="operator-only" style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-            <label class="btn btn-secondary btn-sm" style="cursor:pointer; margin-bottom:0; justify-content:center; padding:8px 10px; font-size:12px;">
-                📷 Snap Device Photo
+        <!-- 1-Tap Mobile Camera Snap & Multi-Photo Upload right inside the Asset Drawer (Admin & Storekeeper) -->
+        <div class="operator-only" style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px;">
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer; margin-bottom:0; justify-content:center; padding:8px 6px; font-size:11.5px;">
+                📷 Snap Photo
                 <input type="file" id="drawer-snap-photo-input" accept="image/*" capture="environment" style="display:none;">
             </label>
-            <label class="btn btn-secondary btn-sm" style="cursor:pointer; margin-bottom:0; justify-content:center; padding:8px 10px; font-size:12px;">
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer; margin-bottom:0; justify-content:center; padding:8px 6px; font-size:11.5px;">
+                🖼️ Add Photos
+                <input type="file" id="drawer-gallery-photo-input" accept="image/*" multiple style="display:none;">
+            </label>
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer; margin-bottom:0; justify-content:center; padding:8px 6px; font-size:11.5px;">
                 🧾 Snap Voucher
                 <input type="file" id="drawer-snap-voucher-input" accept="image/*" capture="environment" style="display:none;">
             </label>
-            <div id="drawer-quick-upload-status" style="grid-column: span 2; display:none; font-size:11.5px; text-align:center; padding:4px 8px; border-radius:6px; background:var(--bg-input); color:var(--color-primary); font-weight:600;"></div>
+            <div id="drawer-quick-upload-status" style="grid-column: span 3; display:none; font-size:11.5px; text-align:center; padding:4px 8px; border-radius:6px; background:var(--bg-input); color:var(--color-primary); font-weight:600;"></div>
         </div>
 
         <!-- Assignment Status Block -->
@@ -1264,6 +1275,11 @@
             <div class="lightbox-toolbar">
                 <strong id="lightbox-title" class="lightbox-title">Attachment Preview</strong>
                 <div class="lightbox-actions">
+                    <div id="lightbox-gallery-controls" style="display: none; align-items: center; gap: 4px;">
+                        <button type="button" class="btn btn-secondary btn-sm lightbox-btn" id="btn-lightbox-prev" title="Previous Photo">◀</button>
+                        <span id="lightbox-gallery-counter" style="font-size: 11.5px; color: #e5e7eb; min-width: 38px; text-align: center; font-weight: 600;">1 / 1</span>
+                        <button type="button" class="btn btn-secondary btn-sm lightbox-btn" id="btn-lightbox-next" title="Next Photo">▶</button>
+                    </div>
                     <div id="lightbox-zoom-controls" style="display: inline-flex; align-items: center; gap: 4px;">
                         <button type="button" class="btn btn-secondary btn-sm lightbox-btn" id="btn-lightbox-zoom-out" title="Zoom Out">🔍−</button>
                         <button type="button" class="btn btn-secondary btn-sm lightbox-btn" id="btn-lightbox-zoom-reset" style="min-width: 50px;" title="Reset Zoom">100%</button>
@@ -1389,10 +1405,10 @@
                     <div class="form-group-row">
                         <div class="form-group">
                             <label class="form-label" style="display:flex; justify-content:space-between; align-items:center;">
-                                <span>Device Picture</span>
+                                <span>Device Pictures (Multi-Photo)</span>
                                 <span style="display:flex; align-items:center; gap:6px;">
                                     <span id="photo-file-status" style="font-size:11px; color:var(--text-muted);">None</span>
-                                    <button type="button" id="btn-remove-photo" class="btn-remove-attachment" style="display:none;" title="Remove photo">&times;</button>
+                                    <button type="button" id="btn-remove-photo" class="btn-remove-attachment" style="display:none;" title="Clear all photos">&times;</button>
                                 </span>
                             </label>
                             <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
@@ -1401,11 +1417,11 @@
                                     <input type="file" id="asset-photo-camera" accept="image/*" capture="environment" style="display: none;">
                                 </label>
                                 <label class="file-upload-zone" id="photo-upload-zone" style="min-height:56px; padding:10px 8px;">
-                                    <span>📁 Choose File</span>
-                                    <input type="file" id="asset-photo-input" accept="image/*" style="display: none;">
+                                    <span>🖼️ Choose Photos</span>
+                                    <input type="file" id="asset-photo-input" accept="image/*" multiple style="display: none;">
                                 </label>
                             </div>
-                            <img id="photo-upload-preview" src="" alt="Device Preview" title="Tap to enlarge" onclick="if(this.src) openMediaViewerModal(this.src, '📷 Device Photo Preview', 'IMS_Device_Photo')" style="display:none; width:100%; max-height:110px; object-fit:contain; margin-top:8px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-input); cursor:zoom-in;">
+                            <div id="photo-upload-gallery" class="photo-gallery-thumbs" style="display:none; margin-top:8px; border:1px solid var(--border-color); border-radius:8px;"></div>
                         </div>
                         
                         <div class="form-group">
@@ -1840,7 +1856,7 @@
     </div>
 
     <!-- Script Seeding + Engine -->
-    <script src="demo-data.js?v=19"></script>
-    <script src="app.js?v=19"></script>
+    <script src="demo-data.js?v=20"></script>
+    <script src="app.js?v=20"></script>
 </body>
 </html>

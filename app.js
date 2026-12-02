@@ -70,11 +70,37 @@ let logsPagination = {
 let activeMaintTab = 'logs';
 
 // Temporary Base64/URL stores for file attachments inside forms
-let tempAttachedPhoto = '';
+let tempAttachedPhotos = [];
 let tempAttachedInvoice = '';
 let tempMaintInvoice = '';
 let pendingMediaUploads = 0;
 let activeDrawerAssetId = '';
+let activeDrawerPhotoIndex = 0;
+const MAX_ASSET_PHOTOS = 12;
+
+function getAssetPhotos(asset) {
+    if (!asset) return [];
+    const list = [];
+    if (Array.isArray(asset.attachedPhotos)) {
+        asset.attachedPhotos.forEach(p => {
+            if (p && typeof p === 'string' && !list.includes(p)) list.push(p);
+        });
+    }
+    if (asset.attachedPhoto && typeof asset.attachedPhoto === 'string' && !list.includes(asset.attachedPhoto)) {
+        list.unshift(asset.attachedPhoto);
+    }
+    return list;
+}
+
+function setAssetPhotos(asset, photosArr) {
+    if (!asset) return;
+    const clean = [];
+    (Array.isArray(photosArr) ? photosArr : []).forEach(p => {
+        if (p && typeof p === 'string' && !clean.includes(p)) clean.push(p);
+    });
+    asset.attachedPhotos = clean.slice(0, MAX_ASSET_PHOTOS);
+    asset.attachedPhoto = asset.attachedPhotos[0] || '';
+}
 
 // ================= SECURITY / ESCAPING HELPERS =================
 function escapeHtml(str) {
@@ -905,22 +931,20 @@ function setupEventListeners() {
     const maintInvCam = document.getElementById('maint-invoice-camera');
     if (maintInvCam) maintInvCam.addEventListener('change', (e) => handleFileUpload(e, 'maint-invoice'));
 
-    // 1-Tap Quick Camera Snap right inside the Asset Drawer
+    // 1-Tap Quick Camera Snap & Multi-Photo Upload right inside the Asset Drawer
     const drawerSnapPhoto = document.getElementById('drawer-snap-photo-input');
     if (drawerSnapPhoto) drawerSnapPhoto.addEventListener('change', (e) => handleDrawerQuickSnap(e, 'photo'));
+    const drawerGalleryPhoto = document.getElementById('drawer-gallery-photo-input');
+    if (drawerGalleryPhoto) drawerGalleryPhoto.addEventListener('change', (e) => handleDrawerQuickSnap(e, 'photo'));
     const drawerSnapVoucher = document.getElementById('drawer-snap-voucher-input');
     if (drawerSnapVoucher) drawerSnapVoucher.addEventListener('change', (e) => handleDrawerQuickSnap(e, 'invoice'));
 
     if (DOM.btnRemovePhoto) {
         DOM.btnRemovePhoto.addEventListener('click', () => {
-            tempAttachedPhoto = '';
+            tempAttachedPhotos = [];
             DOM.assetPhotoInput.value = '';
             if (assetPhotoCam) assetPhotoCam.value = '';
-            DOM.photoFileStatus.textContent = 'None';
-            DOM.photoFileStatus.style.color = 'var(--text-muted)';
-            DOM.btnRemovePhoto.style.display = 'none';
-            const prev = document.getElementById('photo-upload-preview');
-            if (prev) { prev.src = ''; prev.style.display = 'none'; }
+            renderFormPhotoGallery();
         });
     }
     if (DOM.btnRemoveInvoice) {
@@ -1241,7 +1265,11 @@ function isImageMediaUrl(src) {
 }
 
 function showFormUploadPreview(type, src) {
-    const prevId = type === 'photo' ? 'photo-upload-preview' : (type === 'invoice' ? 'invoice-upload-preview' : '');
+    if (type === 'photo') {
+        renderFormPhotoGallery();
+        return;
+    }
+    const prevId = type === 'invoice' ? 'invoice-upload-preview' : '';
     if (!prevId) return;
     const prev = document.getElementById(prevId);
     if (!prev) return;
@@ -1254,14 +1282,117 @@ function showFormUploadPreview(type, src) {
     }
 }
 
-async function handleFileUpload(e, type) {
-    const file = e.target.files[0];
-    if (!file) return;
+function renderFormPhotoGallery() {
+    const galleryEl = document.getElementById('photo-upload-gallery');
+    const count = tempAttachedPhotos.length;
 
-    const isImage = file.type && file.type.startsWith('image/');
-    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    if (DOM.photoFileStatus) {
+        if (count > 0) {
+            DOM.photoFileStatus.textContent = `${count} photo${count > 1 ? 's' : ''} attached ✓`;
+            DOM.photoFileStatus.style.color = 'var(--color-success)';
+        } else {
+            DOM.photoFileStatus.textContent = 'None';
+            DOM.photoFileStatus.style.color = 'var(--text-muted)';
+        }
+    }
+    if (DOM.btnRemovePhoto) {
+        DOM.btnRemovePhoto.style.display = count > 0 ? 'inline-flex' : 'none';
+    }
+    if (!galleryEl) return;
+
+    if (count === 0) {
+        galleryEl.innerHTML = '';
+        galleryEl.style.display = 'none';
+        return;
+    }
+
+    galleryEl.style.display = 'flex';
+    galleryEl.innerHTML = tempAttachedPhotos.map((src, idx) => `
+        <div class="photo-thumb-item" onclick="openFormPhotoPreview(${idx})" title="Tap to enlarge photo ${idx + 1}">
+            <img src="${escapeHtml(src)}" alt="Photo ${idx + 1}">
+            <button type="button" class="photo-thumb-remove" title="Remove photo" onclick="event.stopPropagation(); removeFormPhoto(${idx})">&times;</button>
+        </div>
+    `).join('');
+}
+
+window.removeFormPhoto = function(idx) {
+    if (idx < 0 || idx >= tempAttachedPhotos.length) return;
+    tempAttachedPhotos.splice(idx, 1);
+    renderFormPhotoGallery();
+};
+
+window.openFormPhotoPreview = function(idx) {
+    if (!tempAttachedPhotos.length) return;
+    const safeIdx = Math.max(0, Math.min(idx, tempAttachedPhotos.length - 1));
+    const tag = (DOM.assetTagInput && DOM.assetTagInput.value) || 'Asset';
+    openMediaViewerModal(
+        tempAttachedPhotos[safeIdx],
+        `📷 Device Photo — ${tag}`,
+        `IMS_Photo_${tag}_${safeIdx + 1}`,
+        { items: tempAttachedPhotos.slice(), index: safeIdx, titleBase: `📷 Device Photo — ${tag}`, downloadBase: `IMS_Photo_${tag}` }
+    );
+};
+
+async function handleFileUpload(e, type) {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
     const r2Active = Boolean(state.mediaStorage && state.mediaStorage.enabled);
     const maxPdfBytes = r2Active ? 10 * 1024 * 1024 : 2 * 1024 * 1024;
+    const statusEl = type === 'photo'
+        ? DOM.photoFileStatus
+        : (type === 'invoice' ? DOM.invoiceFileStatus : DOM.maintInvoiceStatus);
+
+    // Multi-photo upload flow for Device Pictures
+    if (type === 'photo') {
+        const remaining = MAX_ASSET_PHOTOS - tempAttachedPhotos.length;
+        if (remaining <= 0) {
+            alert(`Maximum ${MAX_ASSET_PHOTOS} photos per asset reached. Remove one before adding more.`);
+            e.target.value = '';
+            return;
+        }
+        const batch = files.slice(0, remaining);
+        if (files.length > remaining) {
+            alert(`Only adding the first ${remaining} photo(s) to stay within the ${MAX_ASSET_PHOTOS}-photo limit per asset.`);
+        }
+
+        pendingMediaUploads++;
+        setUploadFormBusy(true);
+        let added = 0;
+        try {
+            for (let i = 0; i < batch.length; i++) {
+                const file = batch[i];
+                if (!file.type || !file.type.startsWith('image/')) continue;
+                if (statusEl) {
+                    statusEl.textContent = batch.length > 1
+                        ? `Uploading photo ${i + 1} of ${batch.length}...`
+                        : (r2Active ? 'Compressing & uploading to R2...' : 'Compressing photo...');
+                    statusEl.style.color = 'var(--text-muted)';
+                }
+                const { dataUrl } = await compressImageFile(file, { maxDim: 1024, quality: 0.78, preserveAlpha: false });
+                const uploaded = await uploadMediaToCloudIfEnabled(dataUrl, 'photos');
+                tempAttachedPhotos.push(uploaded.url);
+                added++;
+                renderFormPhotoGallery();
+            }
+            if (added === 0) {
+                alert('Please choose valid image files (JPG, PNG, or WebP).');
+            }
+        } catch (err) {
+            alert('Could not process photo: ' + err.message);
+            renderFormPhotoGallery();
+        } finally {
+            e.target.value = '';
+            pendingMediaUploads = Math.max(0, pendingMediaUploads - 1);
+            if (pendingMediaUploads === 0) setUploadFormBusy(false);
+        }
+        return;
+    }
+
+    // Single file upload flow for Purchase Voucher / Maintenance Repair Bill
+    const file = files[0];
+    const isImage = file.type && file.type.startsWith('image/');
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
 
     if (!isImage && !isPdf) {
         alert('Unsupported file type. Please upload an image (JPG/PNG/WebP) or PDF.');
@@ -1275,9 +1406,6 @@ async function handleFileUpload(e, type) {
         return;
     }
 
-    const statusEl = type === 'photo'
-        ? DOM.photoFileStatus
-        : (type === 'invoice' ? DOM.invoiceFileStatus : DOM.maintInvoiceStatus);
     if (statusEl) {
         statusEl.textContent = isImage ? 'Compressing...' : 'Preparing PDF...';
         statusEl.style.color = 'var(--text-muted)';
@@ -1291,10 +1419,7 @@ async function handleFileUpload(e, type) {
         let sizeNote = '';
 
         if (isImage) {
-            const opts = type === 'photo'
-                ? { maxDim: 1024, quality: 0.78, preserveAlpha: false }
-                : { maxDim: 1400, quality: 0.82, preserveAlpha: false };
-            const { dataUrl, outBytes } = await compressImageFile(file, opts);
+            const { dataUrl, outBytes } = await compressImageFile(file, { maxDim: 1400, quality: 0.82, preserveAlpha: false });
             processedDataUrl = dataUrl;
             sizeNote = `${formatBytesCompact(file.size)} → ${formatBytesCompact(outBytes)}`;
         } else {
@@ -1308,22 +1433,14 @@ async function handleFileUpload(e, type) {
         }
 
         if (r2Active && statusEl) statusEl.textContent = 'Uploading to 10GB R2...';
-        const folder = type === 'photo' ? 'photos' : (type === 'maint-invoice' ? 'maintenance' : 'invoices');
+        const folder = type === 'maint-invoice' ? 'maintenance' : 'invoices';
         const uploaded = await uploadMediaToCloudIfEnabled(processedDataUrl, folder);
         const finalUrl = uploaded.url;
         const badgeLabel = uploaded.storage === 'r2'
             ? `☁️ R2 Saved ✓ (${sizeNote})`
             : `Attached ✓ (${sizeNote})`;
 
-        if (type === 'photo') {
-            tempAttachedPhoto = finalUrl;
-            if (DOM.photoFileStatus) {
-                DOM.photoFileStatus.textContent = badgeLabel;
-                DOM.photoFileStatus.style.color = 'var(--color-success)';
-            }
-            if (DOM.btnRemovePhoto) DOM.btnRemovePhoto.style.display = 'inline-flex';
-            showFormUploadPreview('photo', finalUrl);
-        } else if (type === 'invoice') {
+        if (type === 'invoice') {
             tempAttachedInvoice = finalUrl;
             if (DOM.invoiceFileStatus) {
                 DOM.invoiceFileStatus.textContent = badgeLabel;
@@ -1349,34 +1466,87 @@ async function handleFileUpload(e, type) {
     }
 }
 
-// 1-Tap Quick Mobile Camera Snap directly inside Asset Drawer
+// 1-Tap Quick Mobile Camera Snap & Multi-Photo Upload directly inside Asset Drawer
 async function handleDrawerQuickSnap(e, kind) {
-    const file = e.target.files[0];
-    if (!file || !activeDrawerAssetId || !state.canOperate) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0 || !activeDrawerAssetId || !state.canOperate) return;
 
     const asset = state.assets.find(a => a.id === activeDrawerAssetId);
     if (!asset) return;
 
     const statusEl = document.getElementById('drawer-quick-upload-status');
-    if (statusEl) {
-        statusEl.style.display = 'block';
-        statusEl.textContent = kind === 'photo' ? '📷 Compressing & saving device photo...' : '🧾 Compressing & saving voucher photo...';
-    }
 
     try {
-        const opts = kind === 'photo'
-            ? { maxDim: 1024, quality: 0.78, preserveAlpha: false }
-            : { maxDim: 1400, quality: 0.82, preserveAlpha: false };
-        const { dataUrl, outBytes } = await compressImageFile(file, opts);
-        const uploaded = await uploadMediaToCloudIfEnabled(dataUrl, kind === 'photo' ? 'photos' : 'invoices');
-
         if (kind === 'photo') {
-            asset.attachedPhoto = uploaded.url;
-            logTransaction('Status Change', asset.tag, asset.name, `Device photo captured via camera (${formatBytesCompact(outBytes)}).`);
-        } else {
-            asset.attachedInvoice = uploaded.url;
-            logTransaction('Status Change', asset.tag, asset.name, `Purchase voucher captured via camera (${formatBytesCompact(outBytes)}).`);
+            const existing = getAssetPhotos(asset);
+            const remaining = MAX_ASSET_PHOTOS - existing.length;
+            if (remaining <= 0) {
+                alert(`Maximum ${MAX_ASSET_PHOTOS} photos per asset reached. Delete an existing photo to add a new one.`);
+                return;
+            }
+            const batch = files.slice(0, remaining);
+            let totalOutBytes = 0;
+            let lastStorage = 'inline';
+            let addedCount = 0;
+
+            for (let i = 0; i < batch.length; i++) {
+                const file = batch[i];
+                if (!file.type || !file.type.startsWith('image/')) continue;
+                if (statusEl) {
+                    statusEl.style.display = 'block';
+                    statusEl.textContent = batch.length > 1
+                        ? `📷 Uploading photo ${i + 1} of ${batch.length}...`
+                        : '📷 Compressing & saving device photo...';
+                }
+                const { dataUrl, outBytes } = await compressImageFile(file, { maxDim: 1024, quality: 0.78, preserveAlpha: false });
+                const uploaded = await uploadMediaToCloudIfEnabled(dataUrl, 'photos');
+                existing.push(uploaded.url);
+                totalOutBytes += outBytes;
+                lastStorage = uploaded.storage;
+                addedCount++;
+            }
+
+            if (addedCount === 0) {
+                alert('Please select valid image files.');
+                return;
+            }
+
+            setAssetPhotos(asset, existing);
+            activeDrawerPhotoIndex = existing.length - 1;
+            logTransaction('Status Change', asset.tag, asset.name, `Added ${addedCount} device photo${addedCount > 1 ? 's' : ''} (${formatBytesCompact(totalOutBytes)} total).`);
+
+            if (window.IMS_NEON_ACTIVE && state.authToken) {
+                try {
+                    await fetch('/api/records/assets/upsert', {
+                        method: 'POST',
+                        headers: getAuthHeaders(),
+                        body: JSON.stringify(asset)
+                    });
+                } catch {}
+            }
+            saveState();
+            openDrawer(asset.id, activeDrawerPhotoIndex);
+
+            if (statusEl) {
+                statusEl.style.display = 'block';
+                statusEl.textContent = lastStorage === 'r2'
+                    ? `✅ Added ${addedCount} photo${addedCount > 1 ? 's' : ''} to 10 GB R2 (${existing.length} total)!`
+                    : `✅ Added ${addedCount} photo${addedCount > 1 ? 's' : ''} (${existing.length} total)!`;
+                setTimeout(() => { if (statusEl) statusEl.style.display = 'none'; }, 3500);
+            }
+            return;
         }
+
+        // Voucher quick snap (single voucher image)
+        const file = files[0];
+        if (statusEl) {
+            statusEl.style.display = 'block';
+            statusEl.textContent = '🧾 Compressing & saving voucher photo...';
+        }
+        const { dataUrl, outBytes } = await compressImageFile(file, { maxDim: 1400, quality: 0.82, preserveAlpha: false });
+        const uploaded = await uploadMediaToCloudIfEnabled(dataUrl, 'invoices');
+        asset.attachedInvoice = uploaded.url;
+        logTransaction('Status Change', asset.tag, asset.name, `Purchase voucher captured via camera (${formatBytesCompact(outBytes)}).`);
 
         if (window.IMS_NEON_ACTIVE && state.authToken) {
             try {
@@ -1388,13 +1558,13 @@ async function handleDrawerQuickSnap(e, kind) {
             } catch {}
         }
         saveState();
-        openDrawer(asset.id);
+        openDrawer(asset.id, activeDrawerPhotoIndex);
 
         if (statusEl) {
             statusEl.style.display = 'block';
             statusEl.textContent = uploaded.storage === 'r2'
-                ? `✅ Saved to 10 GB R2 (${formatBytesCompact(outBytes)})!`
-                : `✅ Photo saved (${formatBytesCompact(outBytes)})!`;
+                ? `✅ Saved voucher to 10 GB R2 (${formatBytesCompact(outBytes)})!`
+                : `✅ Voucher saved (${formatBytesCompact(outBytes)})!`;
             setTimeout(() => { if (statusEl) statusEl.style.display = 'none'; }, 3500);
         }
     } catch (err) {
@@ -1581,7 +1751,25 @@ function bindLightboxGestures() {
     });
 }
 
-window.openMediaViewerModal = function(src, title = 'Attachment Preview', downloadName = 'IMS_Attachment') {
+let activeLightboxGallery = null;
+
+window.stepLightboxGallery = function(delta) {
+    if (!activeLightboxGallery || !Array.isArray(activeLightboxGallery.items) || activeLightboxGallery.items.length < 2) return;
+    const len = activeLightboxGallery.items.length;
+    const nextIdx = (activeLightboxGallery.index + delta + len) % len;
+    activeLightboxGallery.index = nextIdx;
+    const nextSrc = activeLightboxGallery.items[nextIdx];
+    const titleBase = activeLightboxGallery.titleBase || '📷 Device Photo';
+    const downloadBase = activeLightboxGallery.downloadBase || 'IMS_Photo';
+    openMediaViewerModal(
+        nextSrc,
+        `${titleBase} (${nextIdx + 1}/${len})`,
+        `${downloadBase}_${nextIdx + 1}`,
+        activeLightboxGallery
+    );
+};
+
+window.openMediaViewerModal = function(src, title = 'Attachment Preview', downloadName = 'IMS_Attachment', galleryOptions = null) {
     if (!src) return;
     if (activeLightboxBlobUrl) {
         try { URL.revokeObjectURL(activeLightboxBlobUrl); } catch {}
@@ -1590,6 +1778,9 @@ window.openMediaViewerModal = function(src, title = 'Attachment Preview', downlo
     activeLightboxRawSrc = src;
     activeLightboxDownloadName = downloadName;
     lightboxBaseFitWidth = 0;
+    activeLightboxGallery = (galleryOptions && Array.isArray(galleryOptions.items) && galleryOptions.items.length > 1)
+        ? galleryOptions
+        : null;
 
     const titleEl = document.getElementById('lightbox-title');
     const canvasEl = document.getElementById('lightbox-canvas');
@@ -1597,6 +1788,10 @@ window.openMediaViewerModal = function(src, title = 'Attachment Preview', downlo
     const pdfEl = document.getElementById('lightbox-pdf-frame');
     const errEl = document.getElementById('lightbox-error-msg');
     const zoomGroup = document.getElementById('lightbox-zoom-controls');
+    const galleryGroup = document.getElementById('lightbox-gallery-controls');
+    const galleryCounter = document.getElementById('lightbox-gallery-counter');
+    const prevBtn = document.getElementById('btn-lightbox-prev');
+    const nextBtn = document.getElementById('btn-lightbox-next');
     const hintEl = document.getElementById('lightbox-hint');
     const dlBtn = document.getElementById('btn-lightbox-download');
     const printBtn = document.getElementById('btn-lightbox-print');
@@ -1604,6 +1799,17 @@ window.openMediaViewerModal = function(src, title = 'Attachment Preview', downlo
     const zIn = document.getElementById('btn-lightbox-zoom-in');
     const zOut = document.getElementById('btn-lightbox-zoom-out');
     const zReset = document.getElementById('btn-lightbox-zoom-reset');
+
+    if (galleryGroup) {
+        if (activeLightboxGallery) {
+            galleryGroup.style.display = 'inline-flex';
+            if (galleryCounter) galleryCounter.textContent = `${activeLightboxGallery.index + 1} / ${activeLightboxGallery.items.length}`;
+            if (prevBtn) prevBtn.onclick = () => stepLightboxGallery(-1);
+            if (nextBtn) nextBtn.onclick = () => stepLightboxGallery(1);
+        } else {
+            galleryGroup.style.display = 'none';
+        }
+    }
 
     if (titleEl) titleEl.textContent = title;
     if (imgEl) { imgEl.style.display = 'none'; imgEl.onload = null; imgEl.onerror = null; imgEl.src = ''; }
@@ -1655,7 +1861,9 @@ window.openMediaViewerModal = function(src, title = 'Attachment Preview', downlo
     } else if (imgEl) {
         if (zoomGroup) zoomGroup.style.display = 'inline-flex';
         if (canvasEl) canvasEl.style.display = 'flex';
-        if (hintEl) hintEl.textContent = 'Pinch with 2 fingers, tap image, scroll wheel, or press 🔍+ to enlarge up to 500%.';
+        if (hintEl) hintEl.textContent = activeLightboxGallery
+            ? 'Use ◀ / ▶ to switch photos • Pinch, tap image, or press 🔍+ to enlarge up to 500%.'
+            : 'Pinch with 2 fingers, tap image, scroll wheel, or press 🔍+ to enlarge up to 500%.';
         imgEl.onclick = () => {
             if (lightboxJustDragged) return;
             applyLightboxZoom(lightboxZoomLevel > 1.1 ? 1 : 2.25, true);
@@ -1683,10 +1891,30 @@ window.openMediaViewerModal = function(src, title = 'Attachment Preview', downlo
     }
 };
 
+document.addEventListener('keydown', (e) => {
+    const lb = document.getElementById('lightbox-overlay');
+    if (!lb || !lb.classList.contains('active')) return;
+    if (e.key === 'ArrowLeft') stepLightboxGallery(-1);
+    else if (e.key === 'ArrowRight') stepLightboxGallery(1);
+});
+
 window.openPhotoLightbox = function() {
+    const asset = state.assets.find(a => a.id === activeDrawerAssetId);
+    const photos = getAssetPhotos(asset);
+    const tag = (asset && asset.tag) || (DOM.drawerTag ? DOM.drawerTag.textContent : 'Asset');
+    if (photos.length > 0) {
+        const safeIdx = Math.max(0, Math.min(activeDrawerPhotoIndex, photos.length - 1));
+        const label = photos.length > 1 ? `📷 Device Photo — ${tag} (${safeIdx + 1}/${photos.length})` : `📷 Device Photo — ${tag}`;
+        openMediaViewerModal(
+            photos[safeIdx],
+            label,
+            `IMS_Photo_${tag}_${safeIdx + 1}`,
+            photos.length > 1 ? { items: photos, index: safeIdx, titleBase: `📷 Device Photo — ${tag}`, downloadBase: `IMS_Photo_${tag}` } : null
+        );
+        return;
+    }
     const src = DOM.drawerPhotoImg ? DOM.drawerPhotoImg.getAttribute('src') : '';
     if (!src) return;
-    const tag = DOM.drawerTag ? DOM.drawerTag.textContent : 'Asset';
     openMediaViewerModal(src, `📷 Device Photo — ${tag}`, `IMS_Photo_${tag}`);
 };
 
@@ -2679,7 +2907,115 @@ function renderInventoryTable() {
 }
 
 // ================= DETAIL DRAWER CONTROLLERS =================
-function openDrawer(assetId) {
+function renderDrawerPhotoGallery(asset) {
+    const photos = getAssetPhotos(asset);
+    const photoDlBtn = document.getElementById('drawer-photo-download-btn');
+    const photoRmBtn = document.getElementById('drawer-photo-remove-btn');
+    const counterEl = document.getElementById('drawer-photo-counter');
+    const prevBtn = document.getElementById('btn-drawer-photo-prev');
+    const nextBtn = document.getElementById('btn-drawer-photo-next');
+    const thumbsEl = document.getElementById('drawer-photo-thumbs');
+    const captionEl = document.getElementById('drawer-photo-caption');
+
+    if (photos.length === 0) {
+        DOM.drawerPhotoImg.src = '';
+        DOM.drawerPhotoContainer.style.display = 'none';
+        if (thumbsEl) { thumbsEl.innerHTML = ''; thumbsEl.style.display = 'none'; }
+        return;
+    }
+
+    activeDrawerPhotoIndex = Math.max(0, Math.min(activeDrawerPhotoIndex, photos.length - 1));
+    const currentSrc = photos[activeDrawerPhotoIndex];
+
+    DOM.drawerPhotoImg.onerror = () => {
+        DOM.drawerPhotoImg.alt = 'Photo could not load (check R2 public URL or re-snap photo)';
+    };
+    DOM.drawerPhotoImg.src = currentSrc;
+    DOM.drawerPhotoContainer.style.display = 'block';
+
+    if (counterEl) {
+        if (photos.length > 1) {
+            counterEl.textContent = `${activeDrawerPhotoIndex + 1} / ${photos.length}`;
+            counterEl.style.display = 'inline-block';
+        } else {
+            counterEl.style.display = 'none';
+        }
+    }
+    if (prevBtn) prevBtn.style.display = photos.length > 1 ? 'flex' : 'none';
+    if (nextBtn) nextBtn.style.display = photos.length > 1 ? 'flex' : 'none';
+    if (captionEl) {
+        captionEl.textContent = photos.length > 1
+            ? `Photo ${activeDrawerPhotoIndex + 1} of ${photos.length} • Tap to zoom`
+            : 'Tap photo to zoom';
+    }
+
+    if (photoDlBtn) {
+        photoDlBtn.onclick = () => downloadMediaAttachment(currentSrc, `IMS_Photo_${asset.tag || 'Device'}_${activeDrawerPhotoIndex + 1}`);
+    }
+    if (photoRmBtn) {
+        photoRmBtn.style.display = state.canOperate ? 'inline-flex' : 'none';
+        photoRmBtn.onclick = () => removeDrawerPhoto(activeDrawerPhotoIndex);
+    }
+
+    if (thumbsEl) {
+        if (photos.length > 1) {
+            thumbsEl.style.display = 'flex';
+            thumbsEl.innerHTML = photos.map((src, idx) => `
+                <div class="photo-thumb-item ${idx === activeDrawerPhotoIndex ? 'active' : ''}" onclick="selectDrawerPhoto(${idx})" title="View photo ${idx + 1}">
+                    <img src="${escapeHtml(src)}" alt="Thumb ${idx + 1}">
+                    ${state.canOperate ? `<button type="button" class="photo-thumb-remove" title="Remove photo" onclick="event.stopPropagation(); removeDrawerPhoto(${idx})">&times;</button>` : ''}
+                </div>
+            `).join('');
+        } else {
+            thumbsEl.innerHTML = '';
+            thumbsEl.style.display = 'none';
+        }
+    }
+}
+
+window.selectDrawerPhoto = function(idx) {
+    const asset = state.assets.find(a => a.id === activeDrawerAssetId);
+    if (!asset) return;
+    activeDrawerPhotoIndex = idx;
+    renderDrawerPhotoGallery(asset);
+};
+
+window.stepDrawerPhoto = function(delta) {
+    const asset = state.assets.find(a => a.id === activeDrawerAssetId);
+    if (!asset) return;
+    const photos = getAssetPhotos(asset);
+    if (photos.length < 2) return;
+    activeDrawerPhotoIndex = (activeDrawerPhotoIndex + delta + photos.length) % photos.length;
+    renderDrawerPhotoGallery(asset);
+};
+
+window.removeDrawerPhoto = async function(idx) {
+    if (!state.canOperate) return;
+    const asset = state.assets.find(a => a.id === activeDrawerAssetId);
+    if (!asset) return;
+    const photos = getAssetPhotos(asset);
+    if (idx < 0 || idx >= photos.length) return;
+    if (!confirm(`Remove photo ${idx + 1} of ${photos.length} from ${asset.tag}?`)) return;
+
+    photos.splice(idx, 1);
+    setAssetPhotos(asset, photos);
+    activeDrawerPhotoIndex = Math.max(0, Math.min(idx, photos.length - 1));
+    logTransaction('Status Change', asset.tag, asset.name, `Removed device photo (${photos.length} remaining).`);
+
+    if (window.IMS_NEON_ACTIVE && state.authToken) {
+        try {
+            await fetch('/api/records/assets/upsert', {
+                method: 'POST',
+                headers: getAuthHeaders(),
+                body: JSON.stringify(asset)
+            });
+        } catch {}
+    }
+    saveState();
+    renderDrawerPhotoGallery(asset);
+};
+
+function openDrawer(assetId, photoIdx = 0) {
     const asset = state.assets.find(a => a.id === assetId);
     if (!asset) return;
 
@@ -2712,25 +3048,13 @@ function openDrawer(assetId) {
     DOM.drawerStatus.className = `status-badge status-${(asset.status || 'available').toLowerCase()}`;
     DOM.drawerStatus.textContent = asset.status;
     activeDrawerAssetId = asset.id;
+    activeDrawerPhotoIndex = typeof photoIdx === 'number' ? photoIdx : 0;
 
     DOM.maintenanceFormAssetId.value = asset.id;
     DOM.maintenanceAssetDisplay.value = `${asset.name} (${asset.tag})`;
 
-    // Photo preview & 1-tap direct download
-    const photoDlBtn = document.getElementById('drawer-photo-download-btn');
-    if (asset.attachedPhoto) {
-        DOM.drawerPhotoImg.onerror = () => {
-            DOM.drawerPhotoImg.alt = 'Photo could not load (check R2 public URL or re-snap photo)';
-        };
-        DOM.drawerPhotoImg.src = asset.attachedPhoto;
-        DOM.drawerPhotoContainer.style.display = 'block';
-        if (photoDlBtn) {
-            photoDlBtn.onclick = () => downloadMediaAttachment(asset.attachedPhoto, `IMS_Photo_${asset.tag || 'Device'}`);
-        }
-    } else {
-        DOM.drawerPhotoImg.src = '';
-        DOM.drawerPhotoContainer.style.display = 'none';
-    }
+    // Multi-Photo Gallery preview, navigation & 1-tap direct download
+    renderDrawerPhotoGallery(asset);
 
     // Invoice preview & 1-tap direct download
     const directDlBtn = document.getElementById('drawer-invoice-direct-download-btn');
@@ -3297,7 +3621,7 @@ function openAssetModal(assetId = null) {
     populateVendorDropdowns();
     switchModalTab('modal-tab-info');
 
-    tempAttachedPhoto = '';
+    tempAttachedPhotos = [];
     tempAttachedInvoice = '';
     DOM.photoFileStatus.textContent = 'None';
     DOM.photoFileStatus.style.color = 'var(--text-muted)';
@@ -3305,7 +3629,7 @@ function openAssetModal(assetId = null) {
     DOM.invoiceFileStatus.style.color = 'var(--text-muted)';
     if (DOM.btnRemovePhoto) DOM.btnRemovePhoto.style.display = 'none';
     if (DOM.btnRemoveInvoice) DOM.btnRemoveInvoice.style.display = 'none';
-    showFormUploadPreview('photo', '');
+    renderFormPhotoGallery();
     showFormUploadPreview('invoice', '');
 
     if (assetId) {
@@ -3340,13 +3664,8 @@ function openAssetModal(assetId = null) {
         DOM.assetWarrantyInput.value = asset.warrantyExpiry || '';
         DOM.assetNotesInput.value = asset.notes || '';
 
-        if (asset.attachedPhoto) {
-            tempAttachedPhoto = asset.attachedPhoto;
-            DOM.photoFileStatus.textContent = 'Has Photo ✓';
-            DOM.photoFileStatus.style.color = 'var(--color-success)';
-            if (DOM.btnRemovePhoto) DOM.btnRemovePhoto.style.display = 'inline-flex';
-            showFormUploadPreview('photo', asset.attachedPhoto);
-        }
+        tempAttachedPhotos = getAssetPhotos(asset);
+        renderFormPhotoGallery();
         if (asset.attachedInvoice) {
             tempAttachedInvoice = asset.attachedInvoice;
             DOM.invoiceFileStatus.textContent = 'Has Invoice ✓';
@@ -3528,7 +3847,7 @@ function handleAssetSubmit(e) {
         asset.purchaseDate = purchaseDate;
         asset.warrantyExpiry = warrantyExpiry;
         asset.notes = notes;
-        asset.attachedPhoto = tempAttachedPhoto;
+        setAssetPhotos(asset, tempAttachedPhotos);
         asset.attachedInvoice = tempAttachedInvoice;
 
         // Cascade tag & name updates to all linked maintenance logs
@@ -3558,7 +3877,8 @@ function handleAssetSubmit(e) {
             purchaseDate,
             warrantyExpiry,
             notes,
-            attachedPhoto: tempAttachedPhoto,
+            attachedPhoto: tempAttachedPhotos[0] || '',
+            attachedPhotos: tempAttachedPhotos.slice(0, MAX_ASSET_PHOTOS),
             attachedInvoice: tempAttachedInvoice
         };
         state.assets.push(newAsset);
